@@ -16,8 +16,9 @@ table. See [gridsay.com](https://gridsay.com).
 | [`@gridsay/core`](packages/core) | What the table packages share: `GridsayError`, the error sentences, the wire types | Used by the packages above |
 | [`@gridsay/cli`](packages/cli) | The `gridsay` command: signs in through your browser, creates a secret key, writes it to `.env.local` and adds the server route to a Next.js app | Not published yet |
 
-The table packages and `@gridsay/core` are at 0.1.0. All packages are ESM only and MIT licensed;
-their APIs may change before 1.0.
+`@gridsay/ag-grid` is at 1.0.0 and follows semver under the rule in its README.
+`@gridsay/core`, `@gridsay/mui-x-data-grid` and `@gridsay/tanstack-table` are at 0.1.0; their APIs
+may change before 1.0. All packages are ESM only and MIT licensed.
 
 The helpers differ where their grids do. `@gridsay/ag-grid`'s `ask` resolves with an answer object
 (`{ explanation }`) and its `undo` is queued and asynchronous; `@gridsay/tanstack-table`'s `ask`
@@ -55,9 +56,9 @@ Packages are built with [tsdown](https://tsdown.dev). Versions and release notes
 [Changesets](https://github.com/changesets/changesets): run `pnpm changeset` with each change to a
 package. See [CONTRIBUTING.md](CONTRIBUTING.md) and, for security reports, [SECURITY.md](SECURITY.md).
 
-## Planned for 0.1.x
+## Planned
 
-Not in 0.1.0, and planned without a date:
+Not in the first release, and planned without a date:
 
 - The answer's `meta` (the questions left, when the quota resets), typed and returned.
 - A timeout, or an `AbortSignal`, for a question.

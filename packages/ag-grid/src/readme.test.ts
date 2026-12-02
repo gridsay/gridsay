@@ -560,7 +560,7 @@ describe('what the README must say, and must not', () => {
   });
 
   test('the root README plans reset() for AG Grid only, and says nothing of the hook', () => {
-    const planned = texts['README.md'].split('## Planned for 0.1.x')[1]?.split('\n## ')[0] ?? '';
+    const planned = texts['README.md'].split('## Planned\n')[1]?.split('\n## ')[0] ?? '';
     const reset = planned
       .replace(/\n {2}/g, ' ')
       .split('\n')
