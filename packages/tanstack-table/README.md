@@ -186,6 +186,8 @@ export function Orders({ data }: { data: Order[] }) {
 }
 ```
 
+Save it as `app/orders.tsx` and render `<Orders data={orders} />` from `app/page.tsx`, with your own `orders`.
+
 ### 5. Ask
 
 Run your app and type "Orders over 500 from Germany, newest first". The table filters and sorts, and `ask` resolves `true`. Each answer's conversation goes with the next question, so a follow-up such as "only the ones over 1000" builds on the last answer. Undo puts back what the last answer changed.
@@ -260,7 +262,7 @@ What Gridsay answers, with `status` and `code`:
 | 413 `context_too_large` | The question, the columns and the table's state are more than the assistant accepts. `detail` says which limit. | Send fewer columns, shorter descriptions, fewer `examples` or fewer `singleSelect` options. Not charged. |
 | 422 `query_not_understood` | The assistant declined the question, for example a total, a pivot, a chart or something the table does not allow. `message` is its own sentence, and the table is unchanged. | Show the message; the user rewords. Charged. |
 | 429 `rate_limited` | A limit on your key or your user was reached, or the assistant is busy. | Wait `retryAfter` seconds when it is set, then ask again. Not charged. |
-| 502 or 503 `upstream_unavailable` | The model service failed or its answer was unusable (502), or the service could not take the question (503). | Ask again. If one question keeps failing, reword it. Not charged. |
+| 502 or 503 `upstream_unavailable` | The model service failed or its answer was unusable (502), or the service could not take the question (503). | Ask again; if it persists, `detail` says what to check. Not charged. |
 
 Gridsay also answers 401 `invalid_api_key` for a key it does not accept, 402 for a plan that cannot cover the question, and 403 for a site the key does not allow or a publishable key with no sign-in method set up; `detail` says what to change.
 

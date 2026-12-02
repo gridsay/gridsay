@@ -34,7 +34,7 @@ export {
   UNAUTHENTICATED_USER_CODE,
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
-export { type AssistantFilterValue, assistantFilter, type ColumnType } from './filter';
+export { assistantFilter, type ColumnType } from './filter';
 export { assistantGroupedRowModel } from './group';
 export { assistantSort } from './sort';
 export type { AssistantColumnMeta, AssistantTable } from './types';
