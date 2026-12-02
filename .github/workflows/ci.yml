@@ -26,12 +26,32 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-      # Builds the packages and every example.
-      - run: pnpm build
-      - run: pnpm check:package
+      # Typecheck and route tests above cover the AG example without loading Enterprise.
+      - run: pnpm build --filter=!@gridsay/example-ag-grid
+      - run: pnpm check:package --filter=!@gridsay/example-ag-grid
       # @gridsay/cli supports Node.js 20: run its build there. Exit 3 is "not signed in".
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
       - run: node -- packages/cli/dist/cli.js --version
       - run: node -- packages/cli/dist/cli.js whoami --json || test $? -eq 3
+
+  ag-grid-compat:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["36.0.0", "36"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build --filter=@gridsay/ag-grid...
+      - name: Typecheck Community GridApi and prove missing methods fail
+        env:
+          AG_GRID_VERSION: ${{ matrix.version }}
+        run: node packages/ag-grid/compat/check.mjs "$AG_GRID_VERSION"
