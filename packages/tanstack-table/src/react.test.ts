@@ -150,18 +150,31 @@ test('applies an answer to a table whose state React holds, and undoes it', asyn
   fetchSpy.mockRestore();
 });
 
-test('gives the last error as a sentence, and clears it on the next question', async () => {
+test('gives the last error as a sentence, and clears it when the next question starts', async () => {
+  let send = () => {};
+  const seen = new Promise<void>((resolve) => {
+    send = resolve;
+  });
   const fetchSpy = reply(
     Response.json({ ok: false, message: 'There is no colour column.' }, { status: 422 }),
-    ok(answer()),
+    seen.then(() => ok(answer())),
   );
   const view = await render();
-  expect(await view().assistant.ask('red ones')).toBe(false);
-  await until(() => view().assistant.error !== null);
-  expect(view().assistant.error?.message).toBe('There is no colour column.');
-  expect(await view().assistant.ask('all')).toBe(true);
-  await until(() => view().assistant.error === null);
-  fetchSpy.mockRestore();
+  try {
+    expect(await view().assistant.ask('red ones')).toBe(false);
+    await until(() => view().assistant.error !== null);
+    expect(view().assistant.error?.message).toBe('There is no colour column.');
+    const asked = view().assistant.ask('all');
+    await until(() => view().assistant.pending);
+    // Cleared at the start, not only once the answer is on the table.
+    expect(view().assistant.error).toBeNull();
+    send();
+    expect(await asked).toBe(true);
+    await until(() => !view().assistant.pending);
+    expect(view().assistant.error).toBeNull();
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });
 
 test('clears a refusal after a successful undo', async () => {

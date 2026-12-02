@@ -584,10 +584,12 @@ describe('what the README must say, and must not', () => {
   };
 
   test.each(Object.entries(texts))(
-    '%s carries no status word, accuracy claim or internal name',
+    '%s carries no status word, accuracy claim or local path',
     (_, text) => {
       expect(text).not.toMatch(STATUS_WORD);
       expect(text).not.toMatch(/accura|\d\s?%/i);
+      // A path on someone's own machine: a home directory on macOS, Linux or Windows.
+      expect(text).not.toMatch(/\/Users\/\w|\/home\/\w|[A-Z]:\\Users\\/);
     },
   );
 
@@ -691,3 +693,34 @@ describe('the example README', () => {
 });
 
 afterAll(() => vi.unstubAllGlobals());
+
+describe('the component in the quick start', () => {
+  const component = typed.find((block) => block.code.includes('useTableAssistant('))?.code ?? '';
+
+  test('is a client component that shows the error as a sentence', () => {
+    expect(component.startsWith("'use client';\n")).toBe(true);
+    expect(component).toContain('{error.message}');
+    // An object rendered as a React child throws, and String(error) shows "GridsayError: …".
+    expect(component).not.toContain('String(error)');
+    expect(component).not.toMatch(/\{error\}/);
+  });
+
+  test('the README says where it goes, by its own name and props', () => {
+    expect(component).toContain('export function Orders({ data }');
+    expect(readme).toContain('Save it as `app/orders.tsx` and render `<Orders data={orders} />`');
+  });
+
+  test("the detail of a table that throws on the answer is the README's, word for word", async () => {
+    network(() => ok({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const target = makeTable(DATA, COLUMNS, {
+      onSortingChange: () => {
+        throw new Error('mine');
+      },
+    });
+    const error = await rejection(createTableAssistant(target, { url: '/route' }).ask('q'));
+    expect(error).toMatchObject({ code: CANNOT_APPLY_CODE });
+    const { detail } = error as GridsayError;
+    expect(detail).toBeTruthy();
+    expect(readme).toContain(`the detail \`${detail}\``);
+  });
+});

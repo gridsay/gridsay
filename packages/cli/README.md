@@ -30,8 +30,8 @@ npx @gridsay/cli logout    # revoke the sign-in on this machine
 
 **Supported:** Next.js with the App Router (`app/` or `src/app/`), TypeScript or JavaScript, with
 npm, pnpm, Yarn or Bun, for MUI X Data Grid Premium (`@mui/x-data-grid-premium`), TanStack Table
-v9 (`@tanstack/react-table` or `@tanstack/table-core`) and AG Grid Enterprise (`ag-grid-enterprise`,
-early access). **Not set up automatically:** the Next.js Pages Router, Vite, Remix, React Router,
+v9 (`@tanstack/react-table` or `@tanstack/table-core`) and AG Grid Enterprise
+(`ag-grid-enterprise`). **Not set up automatically:** the Next.js Pages Router, Vite, Remix, React Router,
 SvelteKit, Nuxt, Astro, Express and anything else. For those, `init` changes nothing and prints the
 steps to do by hand.
 

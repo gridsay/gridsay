@@ -1,3 +1,5 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import type { RequestOptions } from './index';
 import * as api from './index';
@@ -281,4 +283,19 @@ test('every sentence is exported beside its code, as <NAME> and <NAME>_CODE', ()
     'UNAUTHENTICATED_USER',
   ]);
   for (const [name] of sentences) expect(Object.keys(api)).toContain(`${name}_CODE`);
+});
+
+test('each internal export says, where editors show it, that it is not public', async () => {
+  const internal = await import('./internal');
+  const source = ['./request.ts', './response.ts']
+    .map((file) => readFileSync(new URL(file, import.meta.url), 'utf8'))
+    .join('\n');
+  const names = Object.keys(internal);
+  expect(names.length).toBeGreaterThanOrEqual(5);
+  for (const name of names) {
+    const doc = new RegExp(
+      `/\\*\\*((?:(?!\\*/)[\\s\\S])*)\\*/\\s*export (?:async )?function ${name}\\b`,
+    ).exec(source);
+    expect(doc?.[1], name).toContain('Not public');
+  }
 });

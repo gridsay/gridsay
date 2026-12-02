@@ -20,6 +20,12 @@ export type RequestOptions = {
   referenceId?: string;
 };
 
+/**
+ * The `options` of the prompt body, from the helper's options.
+ *
+ * Not public: for the Gridsay table packages only, from `@gridsay/core/internal`. It may change
+ * in any release; do not import it.
+ */
 export function promptOptionsOf(options: RequestOptions): PromptOptions {
   const { additionalContext, privateMode, referenceId } = options;
   const promptOptions: PromptOptions = {};
@@ -32,6 +38,9 @@ export function promptOptionsOf(options: RequestOptions): PromptOptions {
 /**
  * Fetched for every request. Rejects with `UNAUTHENTICATED_USER` when `getToken` gives nothing or
  * throws, and with `UNEXPECTED_ERROR_CODE` when `headers` throws, so its text never reaches users.
+ *
+ * Not public: for the Gridsay table packages only, from `@gridsay/core/internal`. It may change
+ * in any release; do not import it.
  */
 export async function requestHeaders(options: RequestOptions): Promise<RequestHeaders> {
   const { publishableKey, getToken } = options;

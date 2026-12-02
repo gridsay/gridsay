@@ -21,6 +21,12 @@ export const CANNOT_APPLY_CODE = 'cannot_apply';
  */
 export const UNEXPECTED_ERROR_CODE = 'unexpected_error';
 
+/**
+ * True for a plain object: not `null`, not an array.
+ *
+ * Not public: for the Gridsay table packages only, from `@gridsay/core/internal`. It may change
+ * in any release; do not import it.
+ */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -94,7 +100,12 @@ const retryAfterOf = (body: Record<string, unknown>, response: Response) => {
   return Number.isNaN(header) ? undefined : header;
 };
 
-/** Reads the gateway's envelope; rejects with a `GridsayError` whose message an end user can read. */
+/**
+ * Reads the gateway's envelope; rejects with a `GridsayError` whose message an end user can read.
+ *
+ * Not public: for the Gridsay table packages only, from `@gridsay/core/internal`. It may change
+ * in any release; do not import it.
+ */
 export async function readEnvelope(response: Response): Promise<Record<string, unknown>> {
   const { status } = response;
   let text: string;
@@ -141,7 +152,12 @@ export async function readEnvelope(response: Response): Promise<Record<string, u
   return body;
 }
 
-/** Reads a prompt response; rejects with a `GridsayError` whose message an end user can read. */
+/**
+ * Reads a prompt response; rejects with a `GridsayError` whose message an end user can read.
+ *
+ * Not public: for the Gridsay table packages only, from `@gridsay/core/internal`. It may change
+ * in any release; do not import it.
+ */
 export async function readResponse(response: Response): Promise<PromptData> {
   const body = await readEnvelope(response);
   if (!isPromptData(body.data)) {
