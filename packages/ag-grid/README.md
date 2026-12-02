@@ -135,6 +135,8 @@ try {
 }
 ```
 
+Show `error.message` to your user; tell failures apart by `error.code`, never by the message, because messages may change.
+
 A declined question has `status` 422 and `code` `query_not_understood`, and the grid is unchanged. A caller your route turns away gets `status` 401 and "Sign in to use the assistant."
 
 ## Options
@@ -153,7 +155,9 @@ A declined question has `status` 422 and `code` `query_not_understood`, and the 
 
 ## Errors
 
-What `ask` meets, with `status` and `code` on the `GridsayError`:
+What `ask` meets. Compare `error.code`, never `error.message`.
+
+From Gridsay, with the server's own `code` and `status`:
 
 | Error | Cause | Fix |
 |---|---|---|
@@ -161,16 +165,30 @@ What `ask` meets, with `status` and `code` on the `GridsayError`:
 | 413 `context_too_large` | The question, schema and state together are more than the assistant accepts. `error.detail` gives the size and the limit. | Leave sections out with `schema.exclude`, send fewer columns, shorter descriptions or fewer set values (`includeSetValues`). Not charged. |
 | 429 `rate_limited` | A limit on your key or your user was reached, or the assistant is busy. | Wait `error.retryAfter` seconds when it is set, then ask again. Not charged. |
 | 502 `upstream_unavailable` | The model service failed, or its answer did not fit your grid. | Ask again. If one question keeps failing, reword it. Not charged. |
-| `NO_SCHEMA` (no status) | The grid gave no schema, so nothing was sent. The message is the exported `NO_SCHEMA`: "The assistant can't read this grid's schema. Register AiToolkitModule and GridStateModule." | Register both modules (step 2). `NO_STATE` is the same for the grid's state. |
 
 A refused question that reached the model (422) is charged; a failed one (502) is not.
+
+From the helper itself, with no gateway involved. Each code is exported as `<NAME>_CODE` beside its sentence (`NO_SCHEMA_CODE` beside `NO_SCHEMA`, and so on):
+
+| `code` | Sentence | Cause | Fix |
+|---|---|---|---|
+| `no_schema` | `NO_SCHEMA`: "The assistant can't read this grid's schema. Register AiToolkitModule and GridStateModule." | The grid gave no schema. Nothing was sent. | Register both modules (step 2). |
+| `no_state` | `NO_STATE`: "The assistant can't read this grid's state. Register AiToolkitModule and GridStateModule." | The grid gave no state. Nothing was sent. | Register both modules (step 2). |
+| `cannot_apply` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | The grid refused the answer in `setState` and was put back as it was. What the grid threw is in `error.cause`. | Ask again. If it repeats, read `error.cause`. |
+| `sign_in` | `SIGN_IN`: "Sign in to use the assistant." | `getToken` threw or returned nothing. Nothing was sent. | Sign the user in, or fix `getToken`. |
+| `unexpected_error` | `INVALID_ANSWER` | Your `headers` function threw. What it threw is in `error.cause`. | Fix `headers`. |
+| `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request did not get an answer, or the answer was cut off. `error.status` is set when a response arrived. | Check that your route is running, then ask again. |
+| `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON. `error.status` 404 usually means a wrong route path. | Check `url` and your route. |
+| `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. | Make your route return Gridsay's response unchanged. |
+
+A 401 from your own route has the status and no code.
 
 ## How it behaves
 
 - **Every question reads the grid again**: its schema and state, so manual changes and follow-ups are seen. On a very wide grid a follow-up may see only the latest exchange.
 - **One question at a time.** `ask` and `undo` run in call order.
 - **An answer that changes nothing leaves the grid alone.** `setState` is not called, and the sentence says why.
-- **A grid that rejects the answer** is put back as it was, and `ask` rejects.
+- **A grid that rejects the answer** is put back as it was, and `ask` rejects with `cannot_apply`.
 - **`undo` puts back the sections the last answer changed**, leaving scroll, selection and anything else as they are now. It undoes one answer; it does not stack.
 - **What is sent**: the question, the grid's schema and state, and, only if you ask for them in `schema.columns`, column descriptions and set values, which come from your rows. The helper does not read your row data.
 

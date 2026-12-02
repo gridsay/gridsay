@@ -56,6 +56,8 @@ Not in 0.1.0, and planned without a date:
 
 - The answer's `meta` (the questions left, when the quota resets), typed and returned.
 - A timeout, or an `AbortSignal`, for a question.
+- A way to start a new conversation without creating a new assistant (`reset()`) in
+  `@gridsay/ag-grid`.
 - One `undo` across the packages: today it is synchronous in `@gridsay/tanstack-table` and
   returns a promise in `@gridsay/ag-grid`.
 

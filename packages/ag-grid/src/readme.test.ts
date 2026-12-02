@@ -3,9 +3,18 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
+import * as core from '@gridsay/core';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import * as mui from '../../mui-x-data-grid/src/index';
 import * as helper from './index';
-import { type AgGridApi, createAgGridAssistant, GridsayError, NO_SCHEMA, SIGN_IN } from './index';
+import {
+  type AgGridApi,
+  createAgGridAssistant,
+  GridsayError,
+  NO_SCHEMA,
+  NO_SCHEMA_CODE,
+  SIGN_IN,
+} from './index';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const readme = read('../README.md');
@@ -324,7 +333,7 @@ describe('what the README says about the helper', () => {
     const error = await createAgGridAssistant(fakeApi(null), { url: '/route' })
       .ask('q')
       .catch((caught: unknown) => caught);
-    expect(error).toMatchObject({ message: NO_SCHEMA });
+    expect(error).toMatchObject({ message: NO_SCHEMA, code: NO_SCHEMA_CODE });
     expect(upstream).not.toHaveBeenCalled();
     expect(squash(readme)).toContain(squash(NO_SCHEMA));
     expect(readme).toContain('Register AiToolkitModule and GridStateModule');
@@ -354,6 +363,8 @@ describe('what the README must say, and must not', () => {
     'examples/ag-grid/.env.example': read('../../../examples/ag-grid/.env.example'),
     'examples/ag-grid/src/app.tsx': read('../../../examples/ag-grid/src/app.tsx'),
     'packages/ag-grid/package.json': read('../package.json'),
+    'packages/core/README.md': read('../../core/README.md'),
+    'packages/mui-x-data-grid/README.md': read('../../mui-x-data-grid/README.md'),
   };
 
   test.each(Object.entries(texts))('%s carries no status word', (_, text) => {
@@ -412,9 +423,168 @@ describe('what the README must say, and must not', () => {
     expect(texts['README.md']).not.toContain('Served');
   });
 
-  test('the root README no longer names what is not in 0.1.0', () => {
+  test('the root README plans reset() for AG Grid only, and says nothing of the hook', () => {
     const planned = texts['README.md'].split('## Planned for 0.1.x')[1]?.split('\n## ')[0] ?? '';
-    expect(planned).not.toContain('reset(');
+    const reset = planned
+      .replace(/\n {2}/g, ' ')
+      .split('\n')
+      .filter((line) => line.includes('reset('));
+    expect(reset).toHaveLength(1);
+    expect(reset[0]).toContain('@gridsay/ag-grid');
+    expect(reset[0]).not.toContain('tanstack');
     expect(planned).not.toMatch(/hook/i);
+  });
+
+  test('the core and MUI X READMEs link only to pages and files that exist', () => {
+    const exist = [
+      'https://gridsay.com/docs/quickstart',
+      'https://gridsay.com/docs/browser-keys',
+      'https://gridsay.com/features#status',
+      'https://github.com/gridsay/gridsay/tree/main/examples/mui-x-data-grid',
+      'https://api.gridsay.com/api/v1/datagrid/prompt',
+    ];
+    for (const name of ['packages/core/README.md', 'packages/mui-x-data-grid/README.md'] as const) {
+      const addresses = texts[name].match(/https?:\/\/[^\s)\]`'"]+/g) ?? [];
+      for (const address of addresses) expect(exist, `${name}: ${address}`).toContain(address);
+    }
+  });
+});
+
+/** The codes a README may name that are the gateway's, not a constant of any package. */
+const GATEWAY_CODES = [
+  'invalid_request',
+  'context_too_large',
+  'rate_limited',
+  'quota_exceeded',
+  'upstream_unavailable',
+  'query_not_understood',
+];
+
+const packages = {
+  '@gridsay/core': { text: read('../../core/README.md'), exports: core as Record<string, unknown> },
+  '@gridsay/ag-grid': { text: readme, exports: helper as Record<string, unknown> },
+  '@gridsay/mui-x-data-grid': {
+    text: read('../../mui-x-data-grid/README.md'),
+    exports: mui as Record<string, unknown>,
+  },
+};
+
+describe.each(Object.entries(packages))('%s README and its codes', (_, { text, exports }) => {
+  const codes = Object.entries(exports).filter(
+    (entry): entry is [string, string] =>
+      entry[0].endsWith('_CODE') && typeof entry[1] === 'string',
+  );
+
+  test('every code the package exports is named, beside its sentence when it has one', () => {
+    expect(codes.length).toBeGreaterThanOrEqual(5);
+    for (const [key, code] of codes) {
+      expect(text, key).toContain(`\`${code}\``);
+      const sentenceKey = key.replace(/_CODE$/, '');
+      const sentence = exports[sentenceKey];
+      if (typeof sentence === 'string') {
+        expect(text, sentenceKey).toContain(`\`${sentenceKey}\``);
+        expect(squash(text), sentenceKey).toContain(squash(sentence));
+      }
+    }
+  });
+
+  test('every code it names is an exported constant or one of the gateway codes', () => {
+    const named = [...text.matchAll(/[`'"]([a-z]+(?:_[a-z]+)+)[`'"]/g)].map(
+      (match) => match[1] ?? '',
+    );
+    const known = new Set([...codes.map(([, code]) => code), ...GATEWAY_CODES]);
+    for (const code of named) expect(known, code).toContain(code);
+  });
+
+  test('says to compare codes, never messages', () => {
+    expect(text).toMatch(/compare[^\n]{0,60}never[^\n]{0,30}message/i);
+  });
+});
+
+describe('what the AG Grid README says each local code means', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const failure = async (
+    arrange: (
+      api: ReturnType<typeof fakeApi>,
+    ) => Partial<Parameters<typeof createAgGridAssistant>[1]>,
+    respond?: () => Promise<Response>,
+    prepare?: (api: ReturnType<typeof fakeApi>) => void,
+  ) => {
+    const upstream = vi.fn(respond ?? (async () => answer()));
+    vi.stubGlobal('fetch', upstream);
+    const api = fakeApi();
+    prepare?.(api);
+    const error = await createAgGridAssistant(api, { url: '/route', ...arrange(api) })
+      .ask('q')
+      .catch((caught: unknown) => caught);
+    return { error: error as GridsayError, upstream };
+  };
+
+  test('sign_in, unexpected_error, connection_failed, not_json, invalid_answer', async () => {
+    const thrown = new Error('mine');
+    const signIn = await failure(() => ({ getToken: () => '' }));
+    expect(signIn.error).toMatchObject({ code: 'sign_in', message: core.SIGN_IN });
+    expect(signIn.upstream).not.toHaveBeenCalled();
+
+    const headers = await failure(() => ({
+      headers: () => {
+        throw thrown;
+      },
+    }));
+    expect(headers.error).toMatchObject({ code: 'unexpected_error', message: core.INVALID_ANSWER });
+    expect(headers.error.cause).toBe(thrown);
+
+    const down = await failure(
+      () => ({}),
+      async () => Promise.reject(new TypeError('offline')),
+    );
+    expect(down.error).toMatchObject({
+      code: 'connection_failed',
+      message: core.CONNECTION_FAILED,
+    });
+
+    const route = await failure(
+      () => ({}),
+      async () => new Response('Not found', { status: 404 }),
+    );
+    expect(route.error).toMatchObject({ code: 'not_json', status: 404, message: core.NOT_JSON });
+
+    const odd = await failure(
+      () => ({}),
+      async () => Response.json({ data: {} }, { status: 201 }),
+    );
+    expect(odd.error).toMatchObject({ code: 'invalid_answer', message: core.INVALID_ANSWER });
+    const bare = await failure(
+      () => ({}),
+      async () => Response.json({ ok: false }, { status: 500 }),
+    );
+    expect(bare.error).toMatchObject({ code: 'invalid_answer', status: 500 });
+  });
+
+  test('cannot_apply keeps the grid as it was, and no_state sends nothing', async () => {
+    const calls: unknown[] = [];
+    const refused = await failure(
+      () => ({}),
+      undefined,
+      (api) => {
+        api.setState.mockImplementation((state: unknown) => {
+          calls.push(state);
+          throw new Error('grid says no');
+        });
+      },
+    );
+    expect(refused.error).toMatchObject({ code: 'cannot_apply', message: core.INVALID_ANSWER });
+    expect(refused.error.cause).toBeInstanceOf(Error);
+    expect(calls).toHaveLength(2); // the answer, then the grid as it was
+
+    const upstream = vi.fn();
+    vi.stubGlobal('fetch', upstream);
+    const noState = { ...fakeApi(), getState: () => null };
+    const error = await createAgGridAssistant(noState, { url: '/route' })
+      .ask('q')
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: 'no_state', message: helper.NO_STATE });
+    expect(upstream).not.toHaveBeenCalled();
   });
 });
