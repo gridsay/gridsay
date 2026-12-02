@@ -14,6 +14,7 @@ import {
   type PromptResolverOptions,
   UNAUTHENTICATED_USER,
   UNAUTHENTICATED_USER_CODE,
+  UNEXPECTED_ERROR_CODE,
 } from './index';
 
 const answer = (patch: Partial<PromptData> = {}): PromptData => ({
@@ -194,6 +195,40 @@ describe('response', () => {
       code: 'rate_limited',
       status: 429,
       retryAfter: 5,
+    });
+    fetch.mockRestore();
+  });
+
+  test.each(['origin_not_allowed', 'table_not_available', 'a_code_this_helper_does_not_know'])(
+    "a 403 with the code %s keeps the server's code, status and sentence",
+    async (code) => {
+      const fetch = mockFetch();
+      reply = () => json({ ok: false, code, message: 'Not open to you.', statusCode: 403 }, 403);
+      const error = await resolver()('q', '[]').catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(GridsayError);
+      expect(error).toMatchObject({ message: 'Not open to you.', code, status: 403 });
+      fetch.mockRestore();
+    },
+  );
+
+  test("a 401 is unauthenticated_user with the route's sentence, unless it names a code", async () => {
+    const fetch = mockFetch();
+    reply = () => json({ ok: false, message: 'Your session ended.' }, 401);
+    await expect(resolver()('q', '[]')).rejects.toMatchObject({
+      message: 'Your session ended.',
+      code: UNAUTHENTICATED_USER_CODE,
+      status: 401,
+    });
+    reply = () => new Response('Unauthorized', { status: 401 });
+    await expect(resolver()('q', '[]')).rejects.toMatchObject({
+      message: UNAUTHENTICATED_USER,
+      code: UNAUTHENTICATED_USER_CODE,
+    });
+    reply = () => json({ ok: false, code: 'invalid_api_key', message: 'Bad key.' }, 401);
+    await expect(resolver()('q', '[]')).rejects.toMatchObject({
+      message: 'Bad key.',
+      code: 'invalid_api_key',
+      status: 401,
     });
     fetch.mockRestore();
   });
@@ -402,6 +437,63 @@ describe('adapting answers', () => {
     // The charts integration writes back a stale model after the grid applies the answer.
     api.setAggregationModel({ salary: 'sum', rating: 'sum' });
     expect(api.state.aggregation.model).toEqual({ rating: 'avg' });
+    fetch.mockRestore();
+  });
+});
+
+describe('what the page throws never reaches the user as it is', () => {
+  const failing = (grid: ReturnType<typeof fakeGrid>) => ({
+    'a getOptionLabel': () => {
+      grid.grid.columns = [
+        {
+          field: 'status',
+          type: 'singleSelect',
+          valueOptions: ['open'],
+          getOptionLabel: () => {
+            throw new Error('label lookup failed');
+          },
+        },
+      ];
+    },
+    getAllColumns: () => {
+      grid.api.getAllColumns = () => {
+        throw new Error('columns not ready');
+      };
+    },
+  });
+
+  test.each(['a getOptionLabel', 'getAllColumns'] as const)(
+    '%s that throws while the grid is read: unexpected_error, the cause, nothing sent',
+    async (name) => {
+      const fetch = mockFetch();
+      const grid = fakeGrid();
+      failing(grid)[name]();
+      const error = await resolver({ apiRef: { current: grid.api } })('q', '[]').catch(
+        (caught: unknown) => caught,
+      );
+      expect(error).toBeInstanceOf(GridsayError);
+      expect(error).toMatchObject({ message: INVALID_ANSWER, code: UNEXPECTED_ERROR_CODE });
+      expect((error as Error).cause).toBeInstanceOf(Error);
+      expect(sent).toHaveLength(0);
+      fetch.mockRestore();
+    },
+  );
+
+  test('a grid that throws while the helper prepares the answer: unexpected_error', async () => {
+    const fetch = mockFetch();
+    const grid = fakeGrid();
+    grid.api.state.pivoting.active = true;
+    grid.api.setPivotActive = () => {
+      throw new Error('pivot refused');
+    };
+    const onPrompt = resolver({ apiRef: { current: grid.api } });
+    await expect(onPrompt('q', '[]')).rejects.toMatchObject({
+      message: INVALID_ANSWER,
+      code: UNEXPECTED_ERROR_CODE,
+    });
+    // The queue goes on.
+    grid.api.state.pivoting.active = false;
+    await expect(onPrompt('q', '[]')).resolves.toMatchObject({ conversationId: 'c1' });
     fetch.mockRestore();
   });
 });

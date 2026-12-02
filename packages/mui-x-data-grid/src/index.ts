@@ -2,9 +2,11 @@ import {
   CONNECTION_FAILED,
   CONNECTION_FAILED_CODE,
   GridsayError,
+  INVALID_ANSWER,
   type PromptRequest,
   type RequestHeaders,
   type RequestOptions,
+  UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
 import type { GridApi } from './grid';
@@ -66,5 +68,11 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     return finish(api, data);
   }
 
-  return oneAtATime(send);
+  // The grid shows a rejection's message as it is: what the page throws must not reach users.
+  return oneAtATime((query, context, conversationId) =>
+    send(query, context, conversationId).catch((cause: unknown) => {
+      if (cause instanceof GridsayError) throw cause;
+      throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
+    }),
+  );
 }
