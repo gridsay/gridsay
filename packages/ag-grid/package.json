@@ -39,6 +39,14 @@
   "dependencies": {
     "@gridsay/core": "workspace:*"
   },
+  "peerDependencies": {
+    "ag-grid-community": ">=36 <37"
+  },
+  "peerDependenciesMeta": {
+    "ag-grid-community": {
+      "optional": true
+    }
+  },
   "publishConfig": {
     "access": "public",
     "provenance": true

@@ -161,6 +161,9 @@ importers:
       '@gridsay/core':
         specifier: workspace:*
         version: link:../core
+      ag-grid-community:
+        specifier: '>=36 <37'
+        version: 36.3.0
 
   packages/cli:
     dependencies:
