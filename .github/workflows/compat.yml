@@ -1,6 +1,7 @@
 name: TanStack compatibility
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -27,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tanstack-compat-${{ github.ref }}
+  group: tanstack-compat-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -62,6 +63,29 @@ jobs:
           JS
           pnpm install --no-frozen-lockfile
           pnpm --filter @gridsay/tanstack-table list @tanstack/table-core @tanstack/react-table
+      - name: Assert the installed TanStack versions match the matrix leg
+        env:
+          TABLE_VERSION: ${{ matrix.version }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import { createRequire } from 'node:module';
+          import { resolve } from 'node:path';
+          const require = createRequire(resolve('packages/tanstack-table/package.json'));
+          for (const name of ['@tanstack/table-core', '@tanstack/react-table']) {
+            const latest = JSON.parse(execFileSync('pnpm', [
+              'view', name, 'dist-tags.latest', '--json', '--registry=https://registry.npmjs.org',
+            ], { encoding: 'utf8' }));
+            const installed = require(`${name}/package.json`).version;
+            const expected = process.env.TABLE_VERSION === 'latest' ? latest : process.env.TABLE_VERSION;
+            assert.equal(installed, expected, `${name}: installed version must match ${process.env.TABLE_VERSION}`);
+            console.log(`${name}: installed ${installed}, expected ${expected}, registry latest ${latest}`);
+            if (latest === '9.3.1') {
+              console.log(`::notice::Both matrix legs resolve ${name} to 9.3.1; no newer latest release exists.`);
+            }
+          }
+          JS
       - run: pnpm build --filter=@gridsay/tanstack-table...
       - run: pnpm --filter @gridsay/tanstack-table typecheck
       - run: pnpm --filter @gridsay/tanstack-table test
