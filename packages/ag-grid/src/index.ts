@@ -8,6 +8,7 @@ import {
   INVALID_ANSWER,
   INVALID_ANSWER_CODE,
   type RequestOptions,
+  UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { isRecord, promptOptionsOf, readEnvelope, requestHeaders } from '@gridsay/core/internal';
 import type { AgGridApi, AgGridColumn, StructuredSchemaParams } from './types';
@@ -52,12 +53,15 @@ export type AgGridAnswer = {
 };
 
 export type AgGridAssistant = {
-  /** Answers the question on the grid and resolves with one sentence on what changed. */
+  /**
+   * Answers the question on the grid and resolves with one sentence on what changed. Every failure
+   * is a `GridsayError`. Applying is best effort: a grid that refuses partway may keep some changes.
+   */
   ask: (question: string) => Promise<AgGridAnswer>;
   /**
    * Puts back what the last answer changed, leaving every other part of the grid as it is now.
-   * Waits for earlier asks and undos, then resolves false when there is nothing to undo. Rejects
-   * with a `GridsayError`, code `CANNOT_APPLY_CODE`, when the grid refuses it.
+   * Waits for earlier asks and undos, then resolves false when there is nothing to undo. Best
+   * effort: when the grid refuses, it rejects with `CANNOT_APPLY_CODE` and keeps the snapshot to retry.
    */
   undo: () => Promise<boolean>;
 };
@@ -194,7 +198,10 @@ export function createAgGridAssistant(
     } catch (cause) {
       try {
         apply(before, ignore);
-      } catch {}
+      } catch {
+        // Part of the answer may still be on the grid: undo can try to put the snapshot back.
+        last = { before, ignore };
+      }
       // The grid refused the answer: the message stays this helper's, the code says what happened.
       throw new GridsayError(INVALID_ANSWER, { code: CANNOT_APPLY_CODE, cause });
     }
@@ -205,7 +212,13 @@ export function createAgGridAssistant(
   return {
     // One question at a time, so a follow-up is read from the grid after the previous answer is on it.
     ask(question) {
-      return enqueue(() => send(question));
+      return enqueue(() =>
+        send(question).catch((cause: unknown) => {
+          // Reading or serialising the grid's schema or state threw: never reject with a raw error.
+          if (cause instanceof GridsayError) throw cause;
+          throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
+        }),
+      );
     },
     undo() {
       return enqueue(() => {

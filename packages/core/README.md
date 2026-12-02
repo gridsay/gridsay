@@ -41,11 +41,11 @@ A failure that comes from the gateway keeps the gateway's `code`, `status`, `ret
 | `code` | Sentence | When |
 |---|---|---|
 | `unauthenticated_user` | `UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route's own sentence) | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. |
-| `unexpected_error` | `INVALID_ANSWER` | Your `headers` function threw. The original error is in `cause`; its own text never reaches the user. |
+| `unexpected_error` | `INVALID_ANSWER` | Your `headers` function threw, or the page did while the helper read it (TanStack Table's setup, AG Grid's schema or state). The original error is in `cause`; its own text never reaches the user. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). With `status` 404 this usually means a wrong route path. |
 | `invalid_answer` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | The response was not an answer the helper can read, or an error without a sentence of its own. |
-| `cannot_apply` | The helper's own sentence | A helper that applies the answer itself, such as `@gridsay/ag-grid`, could not: the grid refused it and was put back as it was. |
+| `cannot_apply` | The helper's own sentence | A helper that applies the answer itself, such as `@gridsay/ag-grid`, could not: the grid refused it. The helper tries to put the grid back; a grid that refuses partway can keep some changes. |
 
 `@gridsay/core/internal` is for the Gridsay table packages only. It is not part of the public API
 and changes in any release; do not import it.

@@ -20,6 +20,7 @@ import {
   type StructuredSchemaParams,
   UNAUTHENTICATED_USER,
   UNAUTHENTICATED_USER_CODE,
+  UNEXPECTED_ERROR_CODE,
 } from './index';
 
 const SCHEMA = { type: 'object', properties: { sort: { type: 'object' } } };
@@ -34,6 +35,10 @@ function fakeGrid(
     sets: [] as { state: Record<string, unknown>; ignore: string[] | undefined }[],
     schema: SCHEMA as unknown,
     failSetState: false,
+    /** How many more sections setState writes before it throws: a grid that refuses partway. */
+    acceptWrites: Number.POSITIVE_INFINITY,
+    /** Sections setState refuses, after writing the ones before them. */
+    refuses: (_key: string, _value: unknown) => false,
     /** The columns the grid has, and whether each may group and pivot. */
     columns: { plan: { rowGroup: true, pivot: true } } as Record<
       string,
@@ -59,6 +64,8 @@ function fakeGrid(
       for (const key of new Set([...Object.keys(grid.state), ...Object.keys(state)])) {
         if (ignore?.includes(key)) continue;
         const value = state[key];
+        if (grid.acceptWrites-- <= 0 || grid.refuses(key, value))
+          throw new Error('refused partway');
         if (value == null) delete grid.state[key];
         else grid.state[key] = structuredClone(value);
       }
@@ -512,7 +519,7 @@ describe('errors', () => {
     fetch.mockRestore();
   });
 
-  test('a grid that rejects the answer is put back as it was', async () => {
+  test('a grid that rejects the answer and its rollback keeps the snapshot for undo', async () => {
     const fetch = mockFetch();
     const { ask, undo, grid } = setup();
     grid.failSetState = true;
@@ -529,7 +536,9 @@ describe('errors', () => {
       },
       ignore: ['scroll'],
     });
-    expect(await undo()).toBe(false);
+    await expect(undo()).rejects.toMatchObject({ code: CANNOT_APPLY_CODE });
+    grid.failSetState = false;
+    expect(await undo()).toBe(true);
     fetch.mockRestore();
   });
 
@@ -546,6 +555,95 @@ describe('errors', () => {
     });
     fetch.mockRestore();
   });
+});
+
+describe('partial writes: applying and undoing are best effort', () => {
+  const INITIAL = { sort: { sortModel: [] }, scroll: { top: 0 } };
+  const PARTLY = answer({
+    gridState: { sort: { sortModel: [{ colId: 'price', sort: 'asc' }] }, filter: { f: 1 } },
+  });
+
+  test('a grid that refuses partway is put back when the rollback goes through', async () => {
+    const fetch = mockFetch();
+    reply = () => json({ ok: true, data: PARTLY });
+    const { ask, undo, grid } = setup({}, fakeGrid(structuredClone(INITIAL)));
+    // The answer's sort is written, then its filter refused; the rollback removes no filter.
+    grid.refuses = (key, value) => key === 'filter' && value !== undefined;
+    await expect(ask('q')).rejects.toMatchObject({ code: CANNOT_APPLY_CODE });
+    expect(grid.state).toEqual(INITIAL);
+    expect(await undo()).toBe(false);
+    fetch.mockRestore();
+  });
+
+  test('when the rollback is refused too, part of the answer stays, and undo retries it', async () => {
+    const fetch = mockFetch();
+    reply = () => json({ ok: true, data: PARTLY });
+    const { ask, undo, grid } = setup({}, fakeGrid(structuredClone(INITIAL)));
+    grid.acceptWrites = 1;
+    await expect(ask('q')).rejects.toMatchObject({ code: CANNOT_APPLY_CODE });
+    expect(grid.state).toEqual({ ...INITIAL, sort: PARTLY.gridState.sort });
+    grid.acceptWrites = Number.POSITIVE_INFINITY;
+    expect(await undo()).toBe(true);
+    expect(grid.state).toEqual(INITIAL);
+    fetch.mockRestore();
+  });
+
+  test('an undo refused partway leaves part of the answer, keeps its snapshot and can be retried', async () => {
+    const fetch = mockFetch();
+    reply = () => json({ ok: true, data: PARTLY });
+    const { ask, undo, grid } = setup({}, fakeGrid(structuredClone(INITIAL)));
+    await ask('q');
+    grid.acceptWrites = 1;
+    await expect(undo()).rejects.toMatchObject({ code: CANNOT_APPLY_CODE });
+    expect(grid.state).toEqual({ ...INITIAL, filter: { f: 1 } });
+    grid.acceptWrites = Number.POSITIVE_INFINITY;
+    expect(await undo()).toBe(true);
+    expect(grid.state).toEqual(INITIAL);
+    expect(await undo()).toBe(false);
+    fetch.mockRestore();
+  });
+});
+
+describe('unexpected failures', () => {
+  test.each([
+    [
+      'reading the schema',
+      (grid: ReturnType<typeof fakeGrid>) => {
+        grid.api.getStructuredSchema = () => {
+          throw new Error('boom');
+        };
+      },
+    ],
+    [
+      'reading the state',
+      (grid: ReturnType<typeof fakeGrid>) => {
+        grid.api.getState = () => {
+          throw new Error('boom');
+        };
+      },
+    ],
+    [
+      'serialising the state',
+      (grid: ReturnType<typeof fakeGrid>) => {
+        grid.state = { sort: { size: 1n } };
+      },
+    ],
+  ])(
+    '%s throws: a GridsayError with unexpected_error and the cause, and nothing is sent',
+    async (_, prepare) => {
+      const fetch = mockFetch();
+      const grid = fakeGrid();
+      prepare(grid);
+      const error = await setup({}, grid)
+        .ask('q')
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(GridsayError);
+      expect(error).toMatchObject({ message: INVALID_ANSWER, code: UNEXPECTED_ERROR_CODE });
+      expect((error as Error).cause).toBeInstanceOf(Error);
+      expect(sent).toHaveLength(0);
+      fetch.mockRestore();
+    },
+  );
 });
 
 describe('one question at a time', () => {
