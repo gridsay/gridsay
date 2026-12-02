@@ -1,0 +1,345 @@
+import type { PromptData, PromptRequest } from '@gridsay/core';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { fakeGrid } from './fake-grid';
+import {
+  CONNECTION_FAILED,
+  createPromptResolver,
+  INVALID_ANSWER,
+  NOT_JSON,
+  type PromptResolverOptions,
+  SIGN_IN,
+} from './index';
+
+const answer = (patch: Partial<PromptData> = {}): PromptData => ({
+  conversationId: 'c1',
+  select: -1,
+  filters: [],
+  aggregation: {},
+  sorting: [],
+  grouping: [],
+  pivoting: {},
+  chart: null,
+  ...patch,
+});
+
+const json = (body: unknown, status = 201) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+const sent: { url: string; init: RequestInit }[] = [];
+let reply: (index: number) => Response | Promise<Response> = () =>
+  json({ ok: true, data: answer() });
+
+type Fetch = typeof fetch;
+const stubFetch = (
+  impl: (url: Parameters<Fetch>[0], init?: Parameters<Fetch>[1]) => Promise<Response>,
+) => vi.spyOn(globalThis, 'fetch').mockImplementation(impl);
+
+function mockFetch() {
+  sent.length = 0;
+  return stubFetch(async (url, init) => {
+    sent.push({ url: String(url), init: init ?? {} });
+    return reply(sent.length - 1);
+  });
+}
+
+const bodyOf = (index = 0): PromptRequest => JSON.parse(String(sent[index]?.init.body));
+const headersOf = (index = 0) => new Headers(sent[index]?.init.headers);
+const ticks = () => new Promise((resolve) => setTimeout(resolve, 10));
+const resolver = (options: Partial<PromptResolverOptions> = {}) =>
+  createPromptResolver({ url: '/api/ai-assistant', ...options });
+
+afterEach(() => {
+  reply = () => json({ ok: true, data: answer() });
+});
+
+describe('request', () => {
+  test('sends the stock body, and no grid without apiRef', async () => {
+    const fetch = mockFetch();
+    const onPrompt = resolver({
+      additionalContext: 'Amounts are USD',
+      privateMode: true,
+      referenceId: 'u1',
+    });
+    await onPrompt('only Germany', '[{"field":"country"}]', 'c0');
+    expect(sent[0]?.url).toBe('/api/ai-assistant');
+    expect(sent[0]?.init.method).toBe('POST');
+    expect(bodyOf()).toEqual({
+      context: '[{"field":"country"}]',
+      query: 'only Germany',
+      conversationId: 'c0',
+      options: {
+        additionalContext: 'Amounts are USD',
+        privateMode: true,
+        metadata: { referenceId: 'u1' },
+      },
+    });
+    expect(headersOf().get('content-type')).toBe('application/json');
+    fetch.mockRestore();
+  });
+
+  test('adds the grid snapshot with apiRef', async () => {
+    const fetch = mockFetch();
+    const { api } = fakeGrid({ disableColumnSorting: true });
+    await resolver({ apiRef: { current: api } })('q', '[]');
+    expect(bodyOf().grid).toEqual({ disabled: ['sorting', 'charts'], state: {} });
+    fetch.mockRestore();
+  });
+
+  test('adds headers, the publishable key and the bearer token', async () => {
+    const fetch = mockFetch();
+    let calls = 0;
+    const onPrompt = resolver({
+      headers: async () => ({ 'x-trace': 't1' }),
+      publishableKey: 'pk_test',
+      getToken: async () => `token-${++calls}`,
+    });
+    await onPrompt('q', '[]');
+    await onPrompt('q', '[]');
+    expect(headersOf(0).get('x-trace')).toBe('t1');
+    expect(headersOf(0).get('x-api-key')).toBe('pk_test');
+    expect(headersOf(0).get('authorization')).toBe('Bearer token-1');
+    expect(headersOf(1).get('authorization')).toBe('Bearer token-2');
+    fetch.mockRestore();
+  });
+
+  test.each(['pk_gs_', 'pk_other_'])('forwards %s publishable keys unchanged', async (prefix) => {
+    const fetch = mockFetch();
+    try {
+      const key = `${prefix}${'a'.repeat(64)}`;
+      await resolver({ publishableKey: key })('q', '[]');
+      expect(headersOf().get('x-api-key')).toBe(key);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  test('asks the user to sign in and sends nothing when there is no token', async () => {
+    const fetch = mockFetch();
+    await expect(resolver({ getToken: () => '' })('q', '[]')).rejects.toThrow(SIGN_IN);
+    const throwing = resolver({
+      getToken: () => {
+        throw new Error('expired');
+      },
+    });
+    await expect(throwing('q', '[]')).rejects.toThrow(SIGN_IN);
+    expect(sent).toHaveLength(0);
+    fetch.mockRestore();
+  });
+});
+
+describe('response', () => {
+  test('rejects with the server message', async () => {
+    const fetch = mockFetch();
+    reply = () => json({ ok: false, message: "I can't delete rows." }, 422);
+    await expect(resolver()('q', '[]')).rejects.toThrow("I can't delete rows.");
+    fetch.mockRestore();
+  });
+
+  test.each([
+    ['a success body with missing keys', { ok: true, data: { filters: [] } }],
+    ['an unrelated body', { proxy: 'healthy' }],
+    ['a wrong type', { ok: true, data: { ...answer(), select: '3' } }],
+    [
+      'an unknown aggregation',
+      { ok: true, data: { ...answer(), aggregation: { salary: 'median' } } },
+    ],
+    ['a partial pivot', { ok: true, data: { ...answer(), pivoting: { rows: ['a'] } } }],
+    ['an error without a message', { ok: false }],
+  ])('rejects %s with a readable message', async (_name, body) => {
+    const fetch = mockFetch();
+    reply = () => json(body);
+    await expect(resolver()('q', '[]')).rejects.toThrow(INVALID_ANSWER);
+    fetch.mockRestore();
+  });
+
+  test('rejects a body that is not JSON', async () => {
+    const fetch = mockFetch();
+    reply = () => new Response('<!doctype html>Bad gateway', { status: 502 });
+    await expect(resolver()('q', '[]')).rejects.toThrow(NOT_JSON);
+    fetch.mockRestore();
+  });
+
+  test('rejects a failed or interrupted connection', async () => {
+    const failing = stubFetch(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(resolver()('q', '[]')).rejects.toThrow(CONNECTION_FAILED);
+    failing.mockRestore();
+
+    const fetch = mockFetch();
+    reply = () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"ok":tr'));
+            controller.error(new TypeError('network error'));
+          },
+        }),
+      );
+    await expect(resolver()('q', '[]')).rejects.toThrow(CONNECTION_FAILED);
+    fetch.mockRestore();
+  });
+
+  test('returns a valid answer unchanged without apiRef', async () => {
+    const fetch = mockFetch();
+    const data = answer({ select: 3, sorting: [{ column: 'rating', direction: 'desc' }] });
+    reply = () => json({ ok: true, data, meta: {} });
+    expect(await resolver()('q', '[]')).toEqual(data);
+    fetch.mockRestore();
+  });
+});
+
+describe('one prompt at a time', () => {
+  test('sends the second prompt after the first answer, in the same conversation', async () => {
+    const fetch = mockFetch();
+    let release = () => {};
+    reply = (index) =>
+      index === 0
+        ? new Promise((resolve) => {
+            release = () => resolve(json({ ok: true, data: answer({ conversationId: 'new' }) }));
+          })
+        : json({ ok: true, data: answer({ conversationId: 'new' }) });
+    const onPrompt = resolver();
+    const first = onPrompt('only Germany', '[]');
+    const second = onPrompt('only remote', '[]');
+    await ticks();
+    expect(sent).toHaveLength(1);
+    release();
+    await Promise.all([first, second]);
+    expect(sent).toHaveLength(2);
+    expect(bodyOf(1).conversationId).toBe('new');
+    fetch.mockRestore();
+  });
+
+  test('keeps going after a failure, and starts a new conversation when asked later', async () => {
+    const fetch = mockFetch();
+    reply = (index) =>
+      index === 0 ? json({ ok: false, message: 'Busy' }, 429) : json({ ok: true, data: answer() });
+    const onPrompt = resolver();
+    const first = onPrompt('a', '[]');
+    const second = onPrompt('b', '[]');
+    await expect(first).rejects.toThrow('Busy');
+    await second;
+    // Later: after the queue has settled, not in the same microtask run.
+    await ticks();
+    await onPrompt('c', '[]');
+    expect(sent.map((_, i) => bodyOf(i).conversationId)).toEqual([undefined, undefined, undefined]);
+    fetch.mockRestore();
+  });
+});
+
+describe('adapting answers', () => {
+  test('selects the top rows that exist, across pages, once the grid has applied the answer', async () => {
+    const fetch = mockFetch();
+    const { api, grid } = fakeGrid();
+    grid.ids = [2, 6, 8, 10];
+    reply = () => json({ ok: true, data: answer({ select: 100 }) });
+    const response = await resolver({ apiRef: { current: api } })('top 100', '[]');
+    expect(response.select).toBe(-1);
+    // What the grid does with the answer: a filter hides row 8.
+    api.state.filter.filteredRowsLookup = { 8: false };
+    grid.ids = [2, 6, 8, 10];
+    await ticks();
+    expect(grid.selected).toEqual([2, 6, 10]);
+    fetch.mockRestore();
+  });
+
+  test('skips group rows and leaves selection alone when it is switched off', async () => {
+    const fetch = mockFetch();
+    const { api, grid } = fakeGrid();
+    grid.ids = ['g1', 1, 2];
+    grid.groups.add('g1');
+    reply = () => json({ ok: true, data: answer({ select: 1 }) });
+    await resolver({ apiRef: { current: api } })('q', '[]');
+    await ticks();
+    expect(grid.selected).toEqual([1]);
+
+    const off = fakeGrid({ rowSelection: false });
+    off.grid.ids = [1, 2];
+    await resolver({ apiRef: { current: off.api } })('q', '[]');
+    await ticks();
+    expect(off.grid.selected).toBeUndefined();
+    fetch.mockRestore();
+  });
+
+  test('waits for data-source rows before selecting', async () => {
+    const fetch = mockFetch();
+    const { api, grid } = fakeGrid({ dataSource: {} });
+    reply = () => json({ ok: true, data: answer({ select: 20 }) });
+    await resolver({ apiRef: { current: api } })('top 20', '[]');
+    // The grid clears its rows and fetches the new page.
+    api.state.rows.loading = true;
+    await ticks();
+    expect(grid.selected).toBeUndefined();
+    grid.ids = [11, 12, 13];
+    grid.emitRowsSet();
+    api.state.rows.loading = false;
+    await ticks();
+    expect(grid.selected).toEqual([11, 12, 13]);
+    fetch.mockRestore();
+  });
+
+  test('sorts a grouped column through the grouping column', async () => {
+    const fetch = mockFetch();
+    const data = answer({
+      grouping: [{ column: 'region' }, { column: 'category' }],
+      sorting: [
+        { column: 'region', direction: 'asc' },
+        { column: 'category', direction: 'desc' },
+        { column: 'sales', direction: 'desc' },
+      ],
+    });
+    reply = () => json({ ok: true, data });
+    const single = await resolver({ apiRef: { current: fakeGrid().api } })('q', '[]');
+    expect(single.sorting).toEqual([
+      { column: '__row_group_by_columns_group__', direction: 'asc' },
+      { column: 'sales', direction: 'desc' },
+    ]);
+    const multiple = fakeGrid({ rowGroupingColumnMode: 'multiple' }).api;
+    expect((await resolver({ apiRef: { current: multiple } })('q', '[]')).sorting).toEqual([
+      { column: '__row_group_by_columns_group_region__', direction: 'asc' },
+      { column: '__row_group_by_columns_group_category__', direction: 'desc' },
+      { column: 'sales', direction: 'desc' },
+    ]);
+    const server = fakeGrid({ dataSource: {} }).api;
+    expect((await resolver({ apiRef: { current: server } })('q', '[]')).sorting).toEqual(
+      data.sorting,
+    );
+    fetch.mockRestore();
+  });
+
+  test('leaves pivot mode before the grid applies an answer without a pivot', async () => {
+    const fetch = mockFetch();
+    const { api, grid } = fakeGrid();
+    api.state.pivoting.active = true;
+    await resolver({ apiRef: { current: api } })('individual orders', '[]');
+    expect(grid.pivotChanges).toEqual([false]);
+
+    const pivot = answer({
+      pivoting: { columns: [], rows: ['country'], values: [{ revenue: 'sum' }] },
+    });
+    reply = () => json({ ok: true, data: pivot });
+    const staying = fakeGrid();
+    staying.api.state.pivoting.active = true;
+    await resolver({ apiRef: { current: staying.api } })('by country', '[]');
+    expect(staying.grid.pivotChanges).toEqual([]);
+    fetch.mockRestore();
+  });
+
+  test('restores the requested aggregation after a chart update overwrites it', async () => {
+    const fetch = mockFetch();
+    const { api } = fakeGrid();
+    api.state.chartsIntegration.activeChartId = 'main';
+    const data = answer({
+      grouping: [{ column: 'department' }],
+      aggregation: { rating: 'avg' },
+      chart: { dimensions: ['department'], values: ['rating'] },
+    });
+    reply = () => json({ ok: true, data });
+    await resolver({ apiRef: { current: api } })('average rating by department', '[]');
+    // The charts integration writes back a stale model after the grid applies the answer.
+    api.setAggregationModel({ salary: 'sum', rating: 'sum' });
+    expect(api.state.aggregation.model).toEqual({ rating: 'avg' });
+    fetch.mockRestore();
+  });
+});

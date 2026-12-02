@@ -1,0 +1,224 @@
+/// <reference lib="dom" />
+
+import type { PromptData } from '@gridsay/core';
+import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import {
+  columnFilteringFeature,
+  createFilteredRowModel,
+  createSortedRowModel,
+  rowSortingFeature,
+  type SortingState,
+  tableFeatures,
+  useTable,
+} from '@tanstack/react-table';
+import { createElement, useState } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
+import { assistantColumn, type TableAssistantState, useTableAssistant } from './react';
+
+type Row = { id: string; name: string; price: number };
+const DATA: Row[] = [
+  { id: 'a', name: 'Lamp', price: 30 },
+  { id: 'b', name: 'Desk', price: 200 },
+  { id: 'c', name: 'Chair', price: 90 },
+];
+
+const features = tableFeatures({
+  columnFilteringFeature,
+  filteredRowModel: createFilteredRowModel(),
+  rowSortingFeature,
+  sortedRowModel: createSortedRowModel(),
+});
+const COLUMNS = [
+  { id: 'name', accessorFn: (row: Row) => row.name },
+  { id: 'price', accessorFn: (row: Row) => row.price },
+];
+
+const answer = (patch: Partial<PromptData> = {}): PromptData => ({
+  conversationId: 'c1',
+  select: -1,
+  filters: [],
+  aggregation: {},
+  sorting: [],
+  grouping: [],
+  pivoting: {},
+  chart: null,
+  ...patch,
+});
+
+let current: { assistant: TableAssistantState; ids: string[] } | undefined;
+
+/** A table that holds its sorting in React state, as shadcn/ui's data table does. */
+function Products() {
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const table = useTable({
+    features,
+    columns: COLUMNS,
+    data: DATA,
+    getRowId: (row) => row.id,
+    defaultColumn: assistantColumn,
+    state: { sorting },
+    onSortingChange: setSorting,
+  });
+  const assistant = useTableAssistant(table, { url: '/api/prompt' });
+  current = { assistant, ids: table.getRowModel().rows.map((row) => row.id) };
+  return null;
+}
+
+let root: Root | undefined;
+
+beforeAll(() => {
+  GlobalRegistrator.register();
+});
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister();
+});
+
+afterEach(async () => {
+  root?.unmount();
+  current = undefined;
+  // Let React finish the work the unmount scheduled while the DOM globals still exist.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+});
+
+// React renders on its own scheduler here, as in a browser; `act` would hold those renders back
+// while the assistant waits for the table to show its answer.
+async function until(check: () => boolean) {
+  const deadline = Date.now() + 2_000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('timed out');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+async function render() {
+  root = createRoot(document.createElement('div'));
+  root.render(createElement(Products));
+  await until(() => current !== undefined);
+  return () => {
+    if (!current) throw new Error('not rendered');
+    return current;
+  };
+}
+
+function reply(...responses: (Response | Promise<Response>)[]) {
+  let index = 0;
+  return vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(
+      async () => responses[Math.min(index++, responses.length - 1)] ?? Response.error(),
+    );
+}
+
+const ok = (data: PromptData) => Response.json({ ok: true, data });
+
+test('applies an answer to a table whose state React holds, and undoes it', async () => {
+  // The answer waits until the test has seen `pending`: an instant one can come and go between polls.
+  let send = () => {};
+  const seen = new Promise<void>((resolve) => {
+    send = resolve;
+  });
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    await seen;
+    return ok(answer({ sorting: [{ column: 'price', direction: 'desc' }] }));
+  });
+  const view = await render();
+  expect(view().ids).toEqual(['a', 'b', 'c']);
+  expect(view().assistant.pending).toBe(false);
+
+  const asked = view().assistant.ask('most expensive first');
+  await until(() => view().assistant.pending);
+  send();
+  expect(await asked).toBe(true);
+  await until(() => !view().assistant.pending);
+  expect(view().assistant.error).toBeNull();
+  expect(view().ids).toEqual(['b', 'c', 'a']);
+
+  expect(view().assistant.undo()).toBe(true);
+  await until(() => view().ids.join() === 'a,b,c');
+  fetchSpy.mockRestore();
+});
+
+test('gives the last error as a sentence, and clears it on the next question', async () => {
+  const fetchSpy = reply(
+    Response.json({ ok: false, message: 'There is no colour column.' }, { status: 422 }),
+    ok(answer()),
+  );
+  const view = await render();
+  expect(await view().assistant.ask('red ones')).toBe(false);
+  await until(() => view().assistant.error !== null);
+  expect(view().assistant.error).toBe('There is no colour column.');
+  expect(await view().assistant.ask('all')).toBe(true);
+  await until(() => view().assistant.error === null);
+  fetchSpy.mockRestore();
+});
+
+test('clears a refusal after a successful undo', async () => {
+  let send = () => {};
+  const seen = new Promise<void>((resolve) => {
+    send = resolve;
+  });
+  const fetchSpy = reply(
+    seen.then(() => ok(answer({ sorting: [{ column: 'price', direction: 'desc' }] }))),
+    Response.json({ ok: false, message: 'There is no colour column.' }, { status: 422 }),
+  );
+  const view = await render();
+  try {
+    const asked = view().assistant.ask('most expensive first');
+    await until(() => view().assistant.pending);
+    send();
+    expect(await asked).toBe(true);
+    await until(() => !view().assistant.pending);
+    expect(view().ids).toEqual(['b', 'c', 'a']);
+
+    expect(await view().assistant.ask('red ones')).toBe(false);
+    await until(() => !view().assistant.pending && view().assistant.error !== null);
+    expect(view().assistant.error).toBe('There is no colour column.');
+    expect(view().assistant.undo()).toBe(true);
+    await until(() => view().ids.join() === 'a,b,c');
+    expect(view().assistant.error).toBeNull();
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test('canUndo follows applied answers, survives refusals, and clears after undo', async () => {
+  let send = () => {};
+  const seen = new Promise<void>((resolve) => {
+    send = resolve;
+  });
+  const refusal = () =>
+    Response.json({ ok: false, message: 'There is no colour column.' }, { status: 422 });
+  const fetchSpy = reply(
+    refusal(),
+    seen.then(() => ok(answer())),
+    refusal(),
+  );
+  const view = await render();
+  try {
+    expect(view().assistant.canUndo).toBe(false);
+    expect(await view().assistant.ask('red ones')).toBe(false);
+    await until(() => !view().assistant.pending && view().assistant.error !== null);
+    expect(view().assistant.canUndo).toBe(false);
+    expect(view().assistant.undo()).toBe(false);
+    expect(view().assistant.error).toBe('There is no colour column.');
+
+    const asked = view().assistant.ask('all');
+    await until(() => view().assistant.pending);
+    expect(view().assistant.canUndo).toBe(false);
+    send();
+    expect(await asked).toBe(true);
+    await until(() => !view().assistant.pending);
+    expect(view().assistant.canUndo).toBe(true);
+
+    expect(await view().assistant.ask('red ones')).toBe(false);
+    await until(() => !view().assistant.pending && view().assistant.error !== null);
+    expect(view().assistant.canUndo).toBe(true);
+    expect(view().assistant.undo()).toBe(true);
+    await until(() => !view().assistant.canUndo);
+    expect(view().assistant.undo()).toBe(false);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});

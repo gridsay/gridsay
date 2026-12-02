@@ -1,0 +1,155 @@
+import type {
+  AggregationFunction,
+  ColumnFilter,
+  FilterValue,
+  GridColumnLimits,
+  GridFeature,
+  GridSnapshot,
+} from '@gridsay/core';
+import { isRecord } from '@gridsay/core';
+import type { ValueOptions } from '@mui/x-data-grid-premium';
+import { type Column, type GridApi, readSwitches, SINGLE_GROUPING_FIELD } from './grid';
+
+type Option = NonNullable<GridColumnLimits['options']>[number];
+type State = NonNullable<GridSnapshot['state']>;
+
+const FUNCTIONS: string[] = ['avg', 'sum', 'min', 'max', 'size'];
+const isFunction = (fn: string): fn is AggregationFunction => FUNCTIONS.includes(fn);
+const isGenerated = (field: string) => field.startsWith('__') && field.endsWith('__');
+
+function readOptions(column: Column): Option[] {
+  if (!column.valueOptions) return [];
+  let raw: ValueOptions[];
+  try {
+    raw =
+      typeof column.valueOptions === 'function'
+        ? column.valueOptions({ field: column.field })
+        : column.valueOptions;
+  } catch {
+    return [];
+  }
+  return raw
+    .flatMap((option): Option[] => {
+      const value: unknown = column.getOptionValue
+        ? column.getOptionValue(option)
+        : isRecord(option)
+          ? option.value
+          : option;
+      const label: unknown = column.getOptionLabel
+        ? column.getOptionLabel(option)
+        : isRecord(option)
+          ? option.label
+          : option;
+      const text = typeof label === 'number' ? String(label) : label;
+      if (typeof text !== 'string' || text.length > 255) return [];
+      if (typeof value === 'number' || (typeof value === 'string' && value.length <= 255)) {
+        return [{ value, label: text }];
+      }
+      return [];
+    })
+    .slice(0, 500);
+}
+
+function readLimits(column: Column): GridColumnLimits {
+  const limits: GridColumnLimits = {};
+  for (const flag of ['filterable', 'sortable', 'groupable', 'pivotable', 'aggregable'] as const) {
+    if (column[flag] === false) limits[flag] = false;
+  }
+  const functions = column.availableAggregationFunctions?.filter((fn) => fn.length <= 64);
+  if (functions) limits.aggregationFunctions = functions.slice(0, 32);
+  const options = readOptions(column);
+  if (options.length > 0) limits.options = options;
+  return limits;
+}
+
+function toFilterValue(value: unknown): FilterValue | undefined {
+  if (typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value.toISOString();
+  if (!Array.isArray(value)) return undefined;
+  if (value.every((item) => typeof item === 'number')) return value;
+  return value.map(String);
+}
+
+function readFilters(api: GridApi, columns: Map<string, Column>): ColumnFilter[] {
+  return api.state.filter.filterModel.items.flatMap((item) => {
+    const valueless =
+      columns.get(item.field)?.filterOperators?.find((o) => o.value === item.operator)
+        ?.requiresFilterValue === false;
+    const value = valueless ? '' : toFilterValue(item.value);
+    // The grid ignores an item that still lacks its value.
+    if (
+      value === undefined ||
+      (!valueless && (value === '' || (Array.isArray(value) && !value.length)))
+    ) {
+      return [];
+    }
+    return [{ column: item.field, operator: item.operator, value }];
+  });
+}
+
+function readState(api: GridApi, columns: Map<string, Column>): State {
+  const { filter, sorting, rowGrouping, aggregation, pivoting } = api.state;
+  const state: State = {};
+  const filters = readFilters(api, columns);
+  if (filters.length > 0) state.filters = filters;
+  if (filters.length > 1 && filter.filterModel.logicOperator === 'or') state.filterOperator = 'or';
+
+  const grouping = pivoting.active ? [] : rowGrouping.model;
+  const sorts = sorting.sortModel.flatMap((item) => {
+    const column =
+      item.field === SINGLE_GROUPING_FIELD
+        ? grouping[0]
+        : item.field.replace(/^__row_group_by_columns_group_(.+)__$/, '$1');
+    return item.sort && column && !isGenerated(column) ? [{ column, direction: item.sort }] : [];
+  });
+  if (sorts.length > 0) state.sorting = sorts;
+
+  if (pivoting.active) {
+    const model = pivoting.model;
+    state.pivoting = {
+      columns: model.columns
+        .filter((c) => !c.hidden)
+        .map((c) => ({ column: c.field, direction: c.sort ?? 'asc' })),
+      rows: model.rows.filter((r) => !r.hidden).map((r) => r.field),
+      values: model.values.flatMap((v) =>
+        !v.hidden && isFunction(v.aggFunc) ? [{ [v.field]: v.aggFunc }] : [],
+      ),
+    };
+    return state;
+  }
+  if (grouping.length > 0) state.grouping = grouping.map((column) => ({ column }));
+  const functions = Object.entries(aggregation.model).flatMap(([field, fn]) =>
+    isFunction(fn) ? [[field, fn] as const] : [],
+  );
+  if (functions.length > 0) state.aggregation = Object.fromEntries(functions);
+  return state;
+}
+
+/** What the grid allows and shows, leaving out everything at its default. */
+export function readSnapshot(api: GridApi): GridSnapshot {
+  const on = readSwitches(api);
+  const disabled: GridFeature[] = [];
+  if (!on.filtering) disabled.push('filtering');
+  if (!on.sorting) disabled.push('sorting');
+  if (!on.grouping) disabled.push('grouping');
+  if (!on.aggregation) disabled.push('aggregation');
+  if (!on.pivoting) disabled.push('pivoting');
+  if (!on.selection) disabled.push('selection');
+  if (!api.state.chartsIntegration.activeChartId) disabled.push('charts');
+
+  const all = api.getAllColumns().filter((c) => !isGenerated(c.field) && c.field.length <= 255);
+  const columns: NonNullable<GridSnapshot['columns']> = {};
+  for (const column of all) {
+    const limits = readLimits(column);
+    if (Object.keys(limits).length > 0) columns[column.field] = limits;
+  }
+  const state = readState(api, new Map(all.map((c) => [c.field, c])));
+
+  const snapshot: GridSnapshot = {};
+  if (disabled.length > 0) snapshot.disabled = disabled;
+  if (Object.keys(columns).length > 0) snapshot.columns = columns;
+  // Always sent, even when empty: the server takes it over the conversation's last answer.
+  snapshot.state = state;
+  return snapshot;
+}

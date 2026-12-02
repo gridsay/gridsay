@@ -1,0 +1,46 @@
+{
+  "name": "@gridsay/ag-grid",
+  "version": "0.1.0",
+  "description": "Gridsay adapter for the AG Grid AI Toolkit (early access).",
+  "keywords": [
+    "gridsay",
+    "ai",
+    "ag-grid",
+    "ai-toolkit"
+  ],
+  "homepage": "https://gridsay.com/ag-grid",
+  "bugs": {
+    "url": "https://github.com/gridsay/gridsay/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gridsay/gridsay.git",
+    "directory": "packages/ag-grid"
+  },
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "check:package": "publint --strict && attw --pack . --profile esm-only"
+  },
+  "dependencies": {
+    "@gridsay/core": "workspace:^"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

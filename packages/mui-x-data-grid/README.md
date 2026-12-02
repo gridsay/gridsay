@@ -1,0 +1,104 @@
+# @gridsay/mui-x-data-grid
+
+The Gridsay prompt resolver for the MUI X Data Grid Premium AI Assistant. It replaces MUI's
+`unstable_gridDefaultPromptResolver` in one line, sends your grid's switches, column limits and
+current view with each question, and checks every answer before the grid applies it.
+
+```sh
+npm install @gridsay/mui-x-data-grid
+```
+
+Peer dependency: `@mui/x-data-grid-premium` 9.18 or later. Data Grid Premium is a commercial MUI
+package: you need your own MUI X licence, and the grid shows MUI's watermark without one.
+
+## Usage
+
+```tsx
+import { createPromptResolver } from '@gridsay/mui-x-data-grid';
+import { DataGridPremium, GridAiAssistantPanel, useGridApiRef } from '@mui/x-data-grid-premium';
+import { useMemo } from 'react';
+
+const apiRef = useGridApiRef();
+const onPrompt = useMemo(
+  () => createPromptResolver({ url: '/api/ai-assistant', apiRef }),
+  [apiRef],
+);
+
+<DataGridPremium
+  apiRef={apiRef}
+  rows={rows}
+  columns={columns}
+  aiAssistant
+  onPrompt={onPrompt}
+  slots={{ aiAssistantPanel: GridAiAssistantPanel }}
+  showToolbar
+/>;
+```
+
+`/api/ai-assistant` is your server route that adds your secret key and forwards to
+`https://api.gridsay.com/api/v1/datagrid/prompt`; see
+[the server-route quickstart](https://gridsay.com/docs/quickstart). To call the gateway straight
+from the browser, pass that URL with a `publishableKey` and `getToken`; see
+[browser keys](https://gridsay.com/docs/browser-keys).
+
+| Option | Meaning |
+|---|---|
+| `url` | Required. Where the prompt is posted: your own route, or the Gridsay gateway. |
+| `apiRef` | The grid's `apiRef`. With it, the helper describes the grid to the server and adapts answers to it. Without it, you still get answer checking and readable errors. |
+| `headers` | An object, or a function returning one (it may be async), added to each request. |
+| `publishableKey` | A publishable key, sent as `x-api-key`. For calling the gateway from the browser. |
+| `getToken` | Returns your end user's token, called for every request and sent as `Authorization: Bearer …`. If it throws or returns nothing, the prompt fails with "Sign in to use the assistant." and nothing is sent. |
+| `additionalContext`, `privateMode`, `referenceId` | Sent in the request's `options`, as the stock resolver sends them. |
+
+## What changes compared with the stock resolver
+
+- **The server sees your grid.** Each request carries a snapshot: features you switched off
+  (`disableColumnSorting`, `rowSelection={false}`, no active chart…), per-column limits
+  (`filterable`, `sortable`, `groupable`, `pivotable`, `aggregable: false`,
+  `availableAggregationFunctions`), singleSelect values and labels, and the filters, sorting,
+  grouping, aggregation and pivot the user has now, including changes made by hand.
+- **Answers are checked before the grid touches them.** A malformed answer leaves the grid as it
+  was. End users see short messages instead of browser errors:
+  "The connection was interrupted. Try again.", "The assistant couldn't respond. Try again." and
+  "The assistant couldn't complete your request. Try again." Messages from the server are shown
+  as they are.
+- **Top N works.** Asking for more rows than exist, or for rows spread over several pages, selects
+  the rows that exist. With a data source, selection waits for the new rows.
+- **Sorting a grouped column reorders the groups.** The sort is moved to the grouping column the
+  grid generates (single or multiple grouping-column mode); other sorts are kept.
+- **Leaving pivot mode** no longer brings back the grouping and aggregation from before the pivot.
+- **A chart follow-up** keeps the aggregation it asked for.
+- **One prompt at a time.** A prompt sent while another is running waits for it, so a follow-up
+  always builds on the previous answer.
+
+## Limits
+
+- Grid-wide switches (`disable…`, `rowSelection`, `rowGroupingColumnMode`, `dataSource`) are not
+  in the grid's public API. The helper reads them from the grid's internal props, tested with
+  `@mui/x-data-grid-premium` 9.18. If a later version moves them, the helper treats every feature
+  as switched on.
+- With a data source, top N selects at most the rows of the loaded page.
+- In single grouping-column mode, all group levels share one sort direction: the first grouped
+  column in the sort decides it.
+- While leaving pivot mode, the grid shows its pre-pivot state for a moment before the answer
+  lands.
+- The snapshot leaves out quick-filter text, filter values that are not text, numbers, booleans
+  or dates, aggregation functions other than `avg`, `sum`, `min`, `max` and `size`, and
+  singleSelect options computed from a row.
+- The assistant cannot create, remove or change the type of a chart; it only fills the active one.
+- Requests use the browser's default credentials mode (cookies only for the same origin). Put a
+  cross-origin route's credentials in `headers` or `getToken`.
+
+## Status
+
+0.1.0, the first public release. The MUI X Data Grid endpoint is served today. The API may change
+before 1.0. ESM only, no runtime dependencies besides `@gridsay/core`.
+
+Example: [`examples/mui-x-data-grid`](https://github.com/gridsay/gridsay/tree/main/examples/mui-x-data-grid).
+
+Not affiliated with or endorsed by MUI or AG Grid. MUI and AG Grid are trademarks of their
+respective owners.
+
+## Licence
+
+MIT
