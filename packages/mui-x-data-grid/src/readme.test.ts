@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { PromptData, PromptRequest } from '@gridsay/core';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -10,6 +10,15 @@ import { createPromptResolver } from './index';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const readme = read('../README.md');
 const squash = (text: string) => text.replace(/\s+/g, ' ');
+
+/**
+ * The release notes: the changeset until the release step runs `changeset version`, which
+ * removes it and writes the notes into CHANGELOG.md.
+ */
+const releaseNotes = () => {
+  const changeset = new URL('../../../.changeset/mui-x-data-grid-stable.md', import.meta.url);
+  return existsSync(changeset) ? readFileSync(changeset, 'utf8') : read('../CHANGELOG.md');
+};
 
 const ANSWER: PromptData = {
   conversationId: 'c1',
@@ -89,7 +98,7 @@ describe('what the README must say', () => {
       'always `content-type: application/json` (your own `headers` can replace it), then your own `headers`, `x-api-key` when you set `publishableKey`',
     );
     // The release notes say the same as the README about what refuses a question.
-    expect(squash(read('../../../.changeset/mui-x-data-grid-stable.md'))).toContain(
+    expect(squash(releaseNotes())).toContain(
       'A question is refused only when its columns cannot be read**: `getAllColumns` throws, or one of your own column functions (`getOptionValue`, `getOptionLabel`) throws',
     );
     expect(text).toContain(
@@ -123,13 +132,13 @@ describe('what the README must say', () => {
     );
     expect(text).toContain('the helper does nothing more to that grid');
     expect(text).toContain(
-      'It then prints one console warning per resolver, once the first question that met such a failure is done, naming every part that question could not read; a part that first fails on a later question is not named. The question goes ahead with what could be read.',
+      'An error thrown by the grid or by your own callbacks (such as `onPivotActiveChange`) during these steps is reported in the console and the step is skipped',
     );
     expect(text).toContain(
       'A question is refused, with `unexpected_error` and the original in `cause`, only when its columns cannot be read: `getAllColumns` throws, or one of your own column functions (`getOptionValue`, `getOptionLabel`) throws while the helper reads a column.',
     );
     expect(text).toContain(
-      'A change that makes no read fail, such as a prop that keeps its name but changes its meaning, is not noticed.',
+      'A change that makes nothing fail, such as a prop that keeps its name but changes its meaning, is not noticed.',
     );
     expect(text).toContain(
       'npm 7 and later stop the install with an `ERESOLVE` error; pnpm and yarn only warn.',

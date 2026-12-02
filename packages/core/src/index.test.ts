@@ -29,6 +29,20 @@ const data: PromptData = {
 };
 
 describe('requestHeaders', () => {
+  test('merges header names case-insensitively, as fetch does', async () => {
+    const custom = await requestHeaders({ headers: { 'Content-Type': 'text/plain' } });
+    expect(custom).toEqual({ 'Content-Type': 'text/plain' });
+    expect(new Headers(custom).get('content-type')).toBe('text/plain');
+    const own = await requestHeaders({
+      headers: { 'X-Api-Key': 'theirs', Authorization: 'Basic x' },
+      publishableKey: 'pk_example',
+      getToken: () => 'token',
+    });
+    expect(new Headers(own).get('x-api-key')).toBe('pk_example');
+    expect(new Headers(own).get('authorization')).toBe('Bearer token');
+    expect(Object.keys(own).sort()).toEqual(['authorization', 'content-type', 'x-api-key']);
+  });
+
   test('sends JSON, your headers, the publishable key and the token', async () => {
     const headers = await requestHeaders({
       headers: async () => ({ 'x-tenant': 't1' }),
