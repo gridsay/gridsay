@@ -461,9 +461,21 @@ describe('what the page throws never reaches the user as it is', () => {
         throw new Error('columns not ready');
       };
     },
+    'a getOptionValue': () => {
+      grid.grid.columns = [
+        {
+          field: 'status',
+          type: 'singleSelect',
+          valueOptions: ['open'],
+          getOptionValue: () => {
+            throw new Error('value lookup failed');
+          },
+        },
+      ];
+    },
   });
 
-  test.each(['a getOptionLabel', 'getAllColumns'] as const)(
+  test.each(['a getOptionLabel', 'a getOptionValue', 'getAllColumns'] as const)(
     '%s that throws while the grid is read: unexpected_error, the cause, nothing sent',
     async (name) => {
       const fetch = mockFetch();
@@ -480,21 +492,40 @@ describe('what the page throws never reaches the user as it is', () => {
     },
   );
 
-  test('a grid that throws while the helper prepares the answer: unexpected_error', async () => {
+  test.each([
+    [
+      'setPivotActive throws',
+      (api: GridApi) => {
+        api.setPivotActive = () => {
+          throw new Error('pivot refused');
+        };
+        return api;
+      },
+    ],
+    [
+      'no setPivotActive and no private API',
+      (api: GridApi) => {
+        const bare = { ...api } as Partial<GridApi>;
+        delete bare.setPivotActive;
+        return bare as GridApi;
+      },
+    ],
+  ])('pivot mode on and %s: one warning, the answer goes to the grid', async (name, strip) => {
     const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const grid = fakeGrid();
     grid.api.state.pivoting.active = true;
-    grid.api.setPivotActive = () => {
-      throw new Error('pivot refused');
-    };
-    const onPrompt = resolver({ apiRef: { current: grid.api } });
-    await expect(onPrompt('q', '[]')).rejects.toMatchObject({
-      message: INVALID_ANSWER,
-      code: UNEXPECTED_ERROR_CODE,
-    });
-    // The queue goes on.
-    grid.api.state.pivoting.active = false;
-    await expect(onPrompt('q', '[]')).resolves.toMatchObject({ conversationId: 'c1' });
+    const onPrompt = resolver({ apiRef: { current: strip(grid.api) } });
+    await expect(onPrompt('one', '[]')).resolves.toMatchObject({ conversationId: 'c1' });
+    await expect(onPrompt('two', '[]')).resolves.toMatchObject({ conversationId: 'c1' });
+    expect(sent).toHaveLength(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    // One warning for the first question, naming every part it could not read, early or late.
+    expect(String(warn.mock.calls[0]?.[0])).toContain('leaving pivot mode');
+    if (name.startsWith('no setPivotActive')) {
+      expect(String(warn.mock.calls[0]?.[0])).toContain('rowGroupingColumnMode');
+    }
+    warn.mockRestore();
     fetch.mockRestore();
   });
 });

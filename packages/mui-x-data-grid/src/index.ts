@@ -9,7 +9,7 @@ import {
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
-import { type GridApi, readSwitches, untestedGrid } from './grid';
+import { type GridApi, type Report, readSwitches, type Switches, untestedGrid } from './grid';
 import { finish, oneAtATime, type PromptResolver } from './queue';
 import { readSnapshot } from './snapshot';
 
@@ -48,14 +48,14 @@ export type PromptResolverOptions = {
 export function createPromptResolver(options: PromptResolverOptions): PromptResolver {
   const { url, apiRef } = options;
   const promptOptions = promptOptionsOf(options);
-  // One warning per resolver, for every part of the grid it could not read.
+  // One warning per resolver, printed once the first question that met an unreadable part of the
+  // grid is done, naming every part that question could not read.
   let warned = false;
   const warn = (unread: string[]) => {
     if (warned || unread.length === 0) return;
     warned = true;
     console.warn(untestedGrid(unread));
   };
-  const report = (name: string) => warn([name]);
 
   async function send(
     query: string,
@@ -64,12 +64,30 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     api: GridApi | null,
   ) {
     const body: PromptRequest = { context, query, conversationId, options: promptOptions };
+    const unread: string[] = [];
+    const report = (name: string) => {
+      if (!unread.includes(name)) unread.push(name);
+    };
     const switches = api ? readSwitches(api) : undefined;
     if (api && switches) {
-      const unread = [...switches.missing];
-      body.grid = readSnapshot(api, switches.on, (name) => unread.push(name));
-      warn(unread);
+      unread.push(...switches.missing);
+      body.grid = readSnapshot(api, switches.on, report);
     }
+    try {
+      const sent = await ask(body, api, switches?.on, report);
+      return { ...sent, applied: sent.applied.finally(() => warn(unread)) };
+    } catch (error) {
+      warn(unread);
+      throw error;
+    }
+  }
+
+  async function ask(
+    body: PromptRequest,
+    api: GridApi | null,
+    on: Switches | undefined,
+    report: Report,
+  ) {
     const init = {
       method: 'POST',
       headers: await requestHeaders(options),
@@ -83,7 +101,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     }
     const data = await readResponse(response);
     // Unmounted, or replaced, while the question was out: the helper no longer touches that grid.
-    return finish(api, data, () => apiRef?.current === api, switches?.on, report);
+    return finish(api, data, () => apiRef?.current === api, on, report);
   }
 
   // The grid shows a rejection's message as it is: what the page throws must not reach users.

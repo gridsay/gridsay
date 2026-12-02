@@ -28,8 +28,9 @@ With every question, the resolver posts to your `url`:
   values and labels of singleSelect options, and the filters (with the values typed or picked in
   them), sorting, grouping, aggregation and pivot;
 - `additionalContext`, `privateMode` and `referenceId`, when you set them;
-- in the headers: `content-type`, your own `headers`, `x-api-key` with your `publishableKey`, and
-  `Authorization: Bearer …` with the end user's token from `getToken`, each only when you set it.
+- in the headers: always `content-type: application/json` (your own `headers` can replace it),
+  then your own `headers`, `x-api-key` when you set `publishableKey`, and
+  `Authorization: Bearer …` with the end user's token when you set `getToken`.
   The helper calls `fetch` with its default credentials mode, so the browser adds your cookies
   only when `url` is on the page's own origin.
 
@@ -134,20 +135,23 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - **The grid is a version the helper was not tested with.** The helper notices this only when a
   read fails: the grid's private API, or one of the root props it reads (`disableColumnFilter`,
   `disableColumnSorting`, `disableRowGrouping`, `disableAggregation`, `disablePivoting`,
-  `rowSelection`, `rowGroupingColumnMode`), is missing, or reading `state.filter`,
+  `rowSelection`, `rowGroupingColumnMode`), is missing; or reading `state.filter`,
   `state.sorting`, `state.rowGrouping`, `state.aggregation`, `state.pivoting`,
-  `state.chartsIntegration` or `state.rows` throws. It then prints one console warning per
-  resolver, naming what it could not read, and the question goes ahead with what it could read.
+  `state.chartsIntegration` or `state.rows` throws; or one of the helper's own steps on the grid
+  throws (subscribing to its events, leaving pivot mode, the row selection). It then prints one
+  console warning per resolver, once the first question that met such a failure is done, naming
+  every part that question could not read; a part that first fails on a later question is not
+  named. The question goes ahead with what could be read.
   The grid's current view is sent whole or not at all, so the server keeps the conversation's last
   answer rather than being told a part is empty. Without the root props, the helper does not tell
   the server which features you switched off (the grid still ignores the parts of an answer for
   those), and skips its own steps that depend on them: moving a grouped column's sort to the
   grouping column, selecting the top rows (the grid is not asked to either, because its own
   selection throws when asked for more rows than its filters leave), and keeping a chart's
-  aggregation. The one failure that refuses a question is `getAllColumns` throwing: without the
-  columns there is nothing to describe, and the question fails with `unexpected_error`. A change
-  that makes no read fail, such as a prop that keeps its name but changes its meaning, is not
-  noticed.
+  aggregation. A question is refused, with `unexpected_error` and the original in `cause`, only
+  when its columns cannot be read: `getAllColumns` throws, or one of your own column functions
+  (`getOptionValue`, `getOptionLabel`) throws while the helper reads a column. A change that makes
+  no read fail, such as a prop that keeps its name but changes its meaning, is not noticed.
 
 ## Limits
 

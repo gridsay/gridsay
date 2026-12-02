@@ -1,6 +1,7 @@
 import type {
   DataGridPremiumProps,
   GridApiPremium,
+  GridApiPro,
   unstable_gridDefaultPromptResolver,
   useGridApiRef,
 } from '@mui/x-data-grid-premium';
@@ -29,8 +30,15 @@ const premiumRef = (apiRef: RefObject<GridApiPremium>): PromptResolverOptions =>
   apiRef,
 });
 
+// As in 0.1.0, a Data Grid Pro ref is not accepted: the helper drives Premium-only features.
+const proRef = (apiRef: RefObject<GridApiPro>): PromptResolverOptions => ({
+  url: '/r',
+  // @ts-expect-error GridApiPro lacks what the helper drives (aggregation, pivoting).
+  apiRef,
+});
+
 test("the package's own types fit the grid's onPrompt and apiRef", () => {
   expect(typeof onPrompt).toBe('function');
   expect(withApiRef({ current: null }).apiRef?.current).toBeNull();
-  expect([fromGrid, fromStock, premiumRef]).toHaveLength(3);
+  expect([fromGrid, fromStock, premiumRef, proRef]).toHaveLength(4);
 });

@@ -86,6 +86,13 @@ describe('what the README must say', () => {
   test('what leaves the browser, and that the helper sends no rows', () => {
     const text = squash(readme);
     expect(text).toContain(
+      'always `content-type: application/json` (your own `headers` can replace it), then your own `headers`, `x-api-key` when you set `publishableKey`',
+    );
+    // The release notes say the same as the README about what refuses a question.
+    expect(squash(read('../../../.changeset/mui-x-data-grid-stable.md'))).toContain(
+      'A question is refused only when its columns cannot be read**: `getAllColumns` throws, or one of your own column functions (`getOptionValue`, `getOptionLabel`) throws',
+    );
+    expect(text).toContain(
       "Example values go only if you turn on the grid's `allowAiAssistantDataSampling` (the grid then picks values from random rows) or write `examples` on a column;",
     );
     expect(text).toContain('the filters (with the values typed or picked in them)');
@@ -116,10 +123,10 @@ describe('what the README must say', () => {
     );
     expect(text).toContain('the helper does nothing more to that grid');
     expect(text).toContain(
-      'It then prints one console warning per resolver, naming what it could not read, and the question goes ahead with what it could read.',
+      'It then prints one console warning per resolver, once the first question that met such a failure is done, naming every part that question could not read; a part that first fails on a later question is not named. The question goes ahead with what could be read.',
     );
     expect(text).toContain(
-      'The one failure that refuses a question is `getAllColumns` throwing: without the columns there is nothing to describe, and the question fails with `unexpected_error`.',
+      'A question is refused, with `unexpected_error` and the original in `cause`, only when its columns cannot be read: `getAllColumns` throws, or one of your own column functions (`getOptionValue`, `getOptionLabel`) throws while the helper reads a column.',
     );
     expect(text).toContain(
       'A change that makes no read fail, such as a prop that keeps its name but changes its meaning, is not noticed.',

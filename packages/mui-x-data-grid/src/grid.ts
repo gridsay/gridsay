@@ -180,10 +180,12 @@ function listen(
   event: 'rowsSet' | 'aggregationModelChange',
   timeout: number,
   mounted: Mounted,
+  report: Report,
   handler: (stop: () => void) => void,
 ) {
   return new Promise<void>((resolve) => {
     if (!mounted()) return resolve();
+    let unsubscribe = () => {};
     const stop = () => {
       clearTimeout(timer);
       clearInterval(watch);
@@ -194,19 +196,28 @@ function listen(
     const watch = setInterval(() => {
       if (!mounted()) stop();
     }, DETACH_CHECK_MS);
-    const unsubscribe = api.subscribeEvent(event, () => handler(stop));
+    const subscribed = attempt(report, `the ${event} event`, () =>
+      api.subscribeEvent(event, () => handler(stop)),
+    );
+    if (subscribed) unsubscribe = subscribed;
+    else stop();
   });
 }
 
-const rowsSet = (api: GridApi, timeout: number, mounted: Mounted) =>
-  listen(api, 'rowsSet', timeout, mounted, (stop) => stop());
+const rowsSet = (api: GridApi, timeout: number, mounted: Mounted, report: Report) =>
+  listen(api, 'rowsSet', timeout, mounted, report, (stop) => stop());
 
 const sameAggregation = (a: Record<string, string>, b: Record<string, string>) =>
   Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
 
 /** The charts integration writes back a stale aggregation model a render after a chart update. */
-const keepAggregation = (api: GridApi, aggregation: PromptData['aggregation'], mounted: Mounted) =>
-  listen(api, 'aggregationModelChange', 500, mounted, () => {
+const keepAggregation = (
+  api: GridApi,
+  aggregation: PromptData['aggregation'],
+  mounted: Mounted,
+  report: Report,
+) =>
+  listen(api, 'aggregationModelChange', 500, mounted, report, () => {
     if (mounted() && !sameAggregation(api.state.aggregation.model, aggregation)) {
       api.setAggregationModel(aggregation);
     }
@@ -229,10 +240,16 @@ export async function adapt(
   // Pivot mode can only be on when pivoting is, so this step needs none of the grid's settings.
   const pivotActive = attempt(report, 'state.pivoting', () => api.state.pivoting.active);
   if (!pivots && pivotActive === true && mounted()) {
-    const restored = rowsSet(api, 1_000, mounted);
-    api.setPivotActive(false);
-    await restored;
-    await tick();
+    const restored = rowsSet(api, 1_000, mounted, report);
+    const left = attempt(report, 'leaving pivot mode', () => {
+      api.setPivotActive(false);
+      return true;
+    });
+    // A grid that cannot leave pivot mode here gets the answer as it is; its rows wait ends alone.
+    if (left) {
+      await restored;
+      await tick();
+    }
   }
   // Without the grid's settings, the steps that depend on them are skipped, not guessed. The grid
   // is not asked to select either: it would throw for more rows than its filters leave.
@@ -245,7 +262,7 @@ export async function adapt(
   const charted = data.chart && !pivots && on.aggregation && readActiveChart(api, report);
 
   const applied = (async () => {
-    const kept = charted ? keepAggregation(api, data.aggregation, mounted) : undefined;
+    const kept = charted ? keepAggregation(api, data.aggregation, mounted, report) : undefined;
     await tick();
     if (top > 0 && mounted()) {
       if (on.dataSource) {
@@ -254,7 +271,7 @@ export async function adapt(
         // Unknown whether rows are loading: selecting now could pick the old page, so skip it.
         if (loading === undefined) return;
         if (mounted() && loading) {
-          await rowsSet(api, 15_000, mounted);
+          await rowsSet(api, 15_000, mounted, report);
           await tick();
         }
       }
