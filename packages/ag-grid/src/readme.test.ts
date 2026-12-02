@@ -1,6 +1,8 @@
 /// <reference types="node" />
-import { readFileSync } from 'node:fs';
-import { createRequire, stripTypeScriptTypes } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import * as helper from './index';
 import { type AgGridApi, createAgGridAssistant, GridsayError, NO_SCHEMA, SIGN_IN } from './index';
@@ -29,20 +31,24 @@ const blocks = [...readme.matchAll(/```(\w*)\n([\s\S]*?)```/g)].map((match) => (
 }));
 const codeBlocks = blocks.filter((block) => ['ts', 'tsx', 'js', 'jsx'].includes(block.lang));
 
-// The AG Grid packages are installed for the example; the helper itself imports none of them.
-const exampleRequire = createRequire(
-  new URL('../../../examples/ag-grid/package.json', import.meta.url),
-);
-
-/** Whether a type name appears in the types an installed package points to. */
+/**
+ * Whether a name appears in the type declarations of a package the example installs. Never loads
+ * the package: AG Grid Enterprise is commercial code that no automated job here may run.
+ */
 function declared(pkg: string, name: string) {
-  const root = new URL(`../../../examples/ag-grid/node_modules/${pkg}/`, import.meta.url);
-  const { types } = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')) as {
+  const installed = (dir: string) =>
+    new URL(`../../../examples/ag-grid/node_modules/${dir}/`, import.meta.url);
+  const root = installed(pkg);
+  const { types, typings } = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')) as {
     types?: string;
+    typings?: string;
   };
-  return new RegExp(`\\b${name}\\b`).test(
-    readFileSync(new URL(types ?? 'index.d.ts', root), 'utf8'),
-  );
+  const entry = types ?? typings;
+  // A package without its own types has them in @types/<name>.
+  const declarations = entry
+    ? new URL(entry, root)
+    : new URL('index.d.ts', installed(`@types/${pkg.replace('@', '').replace('/', '__')}`));
+  return new RegExp(`\\b${name}\\b`).test(readFileSync(declarations, 'utf8'));
 }
 
 /** Names exported as types from the helper's source, which a running module cannot show. */
@@ -81,15 +87,27 @@ describe('code blocks', () => {
             expect(exists, `${name} is not exported by @gridsay/ag-grid`).toBe(true);
           }
         } else {
-          const module = exampleRequire(source) as Record<string, unknown>;
-          for (const { type, name } of names) {
-            const exists = type ? declared(source, name) : name in module;
-            expect(exists, `${name} is not exported by ${source}`).toBe(true);
+          for (const { name } of names) {
+            expect(declared(source, name), `${name} is not declared by ${source}`).toBe(true);
           }
         }
       }
     },
   );
+
+  test('a js block is JavaScript: no TypeScript syntax', () => {
+    const jsBlocks = blocks.filter((block) => block.lang === 'js');
+    expect(jsBlocks.length).toBeGreaterThan(0);
+    const dir = mkdtempSync(`${tmpdir()}/readme-js-`);
+    jsBlocks.forEach(({ code }, i) => {
+      const file = `${dir}/block-${i}.mjs`;
+      writeFileSync(file, code);
+      const { status, stderr } = spawnSync(process.execPath, ['--check', file], {
+        encoding: 'utf8',
+      });
+      expect(status, stderr).toBe(0);
+    });
+  });
 
   test('every option the code passes to createAgGridAssistant is real', () => {
     const real = new Set(Object.keys(optionChecks));
@@ -133,6 +151,21 @@ describe('server route', () => {
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ ok: false, message: SIGN_IN });
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  test('the development-only check lets requests through under next dev and refuses elsewhere', async () => {
+    const trial = codeBlocks.find((block) => block.code.includes('NODE_ENV'))?.code.trim() ?? '';
+    const stub = /const isSignedIn = .*;/.exec(route?.code ?? '')?.[0] ?? '';
+    expect(trial).toMatch(/^const isSignedIn = /);
+    vi.stubEnv('GRIDSAY_SECRET_KEY', 'test-secret');
+    const upstream = vi.fn(async () => Response.json({ ok: true }, { status: 201 }));
+    vi.stubGlobal('fetch', upstream);
+    vi.stubEnv('NODE_ENV', 'production');
+    expect((await compile([stub, trial])(request())).status).toBe(401);
+    expect(upstream).not.toHaveBeenCalled();
+    vi.stubEnv('NODE_ENV', 'development');
+    expect((await compile([stub, trial])(request())).status).toBe(201);
+    expect(upstream).toHaveBeenCalledTimes(1);
   });
 
   test('once the check passes, adds the secret key, refuses redirects and returns the answer', async () => {
@@ -343,6 +376,8 @@ describe('what the README must say, and must not', () => {
     expect(text).toContain('own AG Grid Enterprise licence');
     expect(text).toContain('prints a notice in the console and shows no watermark on localhost');
     expect(text).toContain('AG Grid 36.x');
+    expect(text).toContain('checked against AG Grid 36.0.0 and the newest 36.x');
+    expect(text).not.toContain('tested on');
     for (const name of [
       'packages/ag-grid/README.md',
       'examples/ag-grid/README.md',

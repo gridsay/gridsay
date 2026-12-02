@@ -6,7 +6,7 @@ Your users ask the grid in plain words: "orders over 500 from Germany, newest fi
 
 ## Before you start
 
-- **AG Grid 36.x.** This is written for 36.x and tested on 36.3.0. Older versions are not tested.
+- **AG Grid 36.x.** This is written for 36.x and checked against AG Grid 36.0.0 and the newest 36.x. Older versions are not tested.
 - **Your own AG Grid Enterprise licence.** AG Grid's AI features need it. Trying it on your own machine works without one: AG Grid prints a notice in the console and shows no watermark on localhost. Anything else, such as a deployed app, needs your licence key.
 - **A Gridsay secret key.** Create one in the Gridsay console, under Keys. It stays on your server.
 
@@ -55,6 +55,12 @@ export async function POST(request: Request) {
 
 Put the key in `.env.local` as `GRIDSAY_SECRET_KEY`. Never put it in the browser.
 
+To try it on your own machine, let the route through only in development, as the example's `authorize.ts` does. Put your real check back before you deploy.
+
+```ts
+const isSignedIn = async (_request: Request) => process.env.NODE_ENV === 'development';
+```
+
 ### 4. Wire the helper to the grid
 
 Create the assistant once, when the grid is ready.
@@ -100,8 +106,7 @@ import { createAgGridAssistant } from '@gridsay/ag-grid';
 import { createGrid } from 'ag-grid-community';
 
 // `rowData` and `columnDefs` are your own.
-const element = document.querySelector('#grid') as HTMLElement;
-const api = createGrid(element, { rowData, columnDefs });
+const api = createGrid(document.querySelector('#grid'), { rowData, columnDefs });
 const { ask, undo } = createAgGridAssistant(api, { url: '/api/ag-grid' });
 ```
 
