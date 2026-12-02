@@ -2,7 +2,7 @@ import type { PromptOptions } from './contract';
 import { GridsayError } from './error';
 import {
   INVALID_ANSWER,
-  SIGN_IN,
+  UNAUTHENTICATED_USER,
   UNAUTHENTICATED_USER_CODE,
   UNEXPECTED_ERROR_CODE,
 } from './response';
@@ -13,7 +13,8 @@ export type RequestHeaders = Record<string, string>;
 export type RequestOptions = {
   headers?: RequestHeaders | (() => RequestHeaders | Promise<RequestHeaders>);
   publishableKey?: string;
-  getToken?: () => string | Promise<string>;
+  /** The end user's token. Nothing (`null`, `undefined` or `''`) means signed out. */
+  getToken?: () => string | null | undefined | Promise<string | null | undefined>;
   additionalContext?: string;
   privateMode?: boolean;
   referenceId?: string;
@@ -29,8 +30,8 @@ export function promptOptionsOf(options: RequestOptions): PromptOptions {
 }
 
 /**
- * Fetched for every request. Rejects with `SIGN_IN` when `getToken` gives nothing or throws, and
- * with `UNEXPECTED_ERROR_CODE` when `headers` throws, so its text never reaches the user.
+ * Fetched for every request. Rejects with `UNAUTHENTICATED_USER` when `getToken` gives nothing or
+ * throws, and with `UNEXPECTED_ERROR_CODE` when `headers` throws, so its text never reaches users.
  */
 export async function requestHeaders(options: RequestOptions): Promise<RequestHeaders> {
   const { publishableKey, getToken } = options;
@@ -43,13 +44,13 @@ export async function requestHeaders(options: RequestOptions): Promise<RequestHe
   const result: RequestHeaders = { 'content-type': 'application/json', ...extra };
   if (publishableKey) result['x-api-key'] = publishableKey;
   if (getToken) {
-    let token: string | undefined;
+    let token: string | null | undefined;
     try {
       token = await getToken();
     } catch (cause) {
-      throw new GridsayError(SIGN_IN, { code: UNAUTHENTICATED_USER_CODE, cause });
+      throw new GridsayError(UNAUTHENTICATED_USER, { code: UNAUTHENTICATED_USER_CODE, cause });
     }
-    if (!token) throw new GridsayError(SIGN_IN, { code: UNAUTHENTICATED_USER_CODE });
+    if (!token) throw new GridsayError(UNAUTHENTICATED_USER, { code: UNAUTHENTICATED_USER_CODE });
     result.authorization = `Bearer ${token}`;
   }
   return result;

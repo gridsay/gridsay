@@ -158,7 +158,7 @@ test('gives the last error as a sentence, and clears it on the next question', a
   const view = await render();
   expect(await view().assistant.ask('red ones')).toBe(false);
   await until(() => view().assistant.error !== null);
-  expect(view().assistant.error).toBe('There is no colour column.');
+  expect(view().assistant.error?.message).toBe('There is no colour column.');
   expect(await view().assistant.ask('all')).toBe(true);
   await until(() => view().assistant.error === null);
   fetchSpy.mockRestore();
@@ -184,7 +184,7 @@ test('clears a refusal after a successful undo', async () => {
 
     expect(await view().assistant.ask('red ones')).toBe(false);
     await until(() => !view().assistant.pending && view().assistant.error !== null);
-    expect(view().assistant.error).toBe('There is no colour column.');
+    expect(view().assistant.error?.message).toBe('There is no colour column.');
     expect(view().assistant.undo()).toBe(true);
     await until(() => view().ids.join() === 'a,b,c');
     expect(view().assistant.error).toBeNull();
@@ -212,7 +212,7 @@ test('canUndo follows applied answers, survives refusals, and clears after undo'
     await until(() => !view().assistant.pending && view().assistant.error !== null);
     expect(view().assistant.canUndo).toBe(false);
     expect(view().assistant.undo()).toBe(false);
-    expect(view().assistant.error).toBe('There is no colour column.');
+    expect(view().assistant.error?.message).toBe('There is no colour column.');
 
     const asked = view().assistant.ask('all');
     await until(() => view().assistant.pending);
@@ -233,7 +233,7 @@ test('canUndo follows applied answers, survives refusals, and clears after undo'
   }
 });
 
-test('gives the whole error beside the sentence, and clears both on the next question', async () => {
+test('gives the whole error as error, and clears it on the next question', async () => {
   const fetchSpy = reply(
     Response.json(
       { ok: false, message: 'Too many questions.', code: 'rate_limited', retryAfter: 30 },
@@ -243,21 +243,21 @@ test('gives the whole error beside the sentence, and clears both on the next que
   );
   const view = await render();
   try {
-    expect(view().assistant.failure).toBeNull();
+    expect(view().assistant.error).toBeNull();
+    expect('failure' in view().assistant).toBe(false);
     expect(await view().assistant.ask('red ones')).toBe(false);
-    await until(() => view().assistant.failure !== null);
-    const { failure, error } = view().assistant;
-    expect(failure).toBeInstanceOf(GridsayError);
-    expect(failure).toMatchObject({
+    await until(() => view().assistant.error !== null);
+    const { error } = view().assistant;
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({
       message: 'Too many questions.',
       code: 'rate_limited',
       status: 429,
       retryAfter: 30,
     });
-    expect(error).toBe('Too many questions.');
+
     expect(await view().assistant.ask('all')).toBe(true);
-    await until(() => view().assistant.failure === null);
-    expect(view().assistant.error).toBeNull();
+    await until(() => view().assistant.error === null);
   } finally {
     fetchSpy.mockRestore();
   }
@@ -284,7 +284,6 @@ test('reset starts a new conversation, clears the error and undo, and keeps the 
     view().assistant.reset();
     await until(() => !view().assistant.canUndo);
     expect(view().assistant.error).toBeNull();
-    expect(view().assistant.failure).toBeNull();
     expect(view().assistant.undo()).toBe(false);
     expect(view().ids).toEqual(['b', 'c', 'a']);
 
@@ -314,7 +313,6 @@ test('a question in flight when reset is called resolves false, with no error, a
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(view().ids).toEqual(['a', 'b', 'c']);
     expect(view().assistant.error).toBeNull();
-    expect(view().assistant.failure).toBeNull();
     expect(view().assistant.canUndo).toBe(false);
   } finally {
     fetchSpy.mockRestore();
@@ -329,13 +327,15 @@ test('never shows a raw error from the page to the user', async () => {
   };
   const view = await render();
   expect(await view().assistant.ask('q')).toBe(false);
-  await until(() => view().assistant.failure !== null);
-  expect(view().assistant.error).toBe(INVALID_ANSWER);
-  expect(view().assistant.failure).toMatchObject({ code: UNEXPECTED_ERROR_CODE });
-  expect(view().assistant.failure?.cause).toBeInstanceOf(Error);
+  await until(() => view().assistant.error !== null);
+  expect(view().assistant.error).toMatchObject({
+    message: INVALID_ANSWER,
+    code: UNEXPECTED_ERROR_CODE,
+  });
+  expect(view().assistant.error?.cause).toBeInstanceOf(Error);
 });
 
-test('a question that succeeds clears the failure of the one before it', async () => {
+test('a question that succeeds clears the error of the one before it', async () => {
   const fetchSpy = reply(
     Response.json({ ok: false, message: 'There is no colour column.' }, { status: 422 }),
     ok(answer()),
@@ -348,7 +348,6 @@ test('a question that succeeds clears the failure of the one before it', async (
     expect(await second).toBe(true);
     // Let React render every update the two questions made.
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(view().assistant.failure).toBeNull();
     expect(view().assistant.error).toBeNull();
   } finally {
     fetchSpy.mockRestore();

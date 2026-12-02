@@ -47,7 +47,7 @@ from the browser, pass that URL with a `publishableKey` and `getToken`; see
 | `apiRef` | The grid's `apiRef`. With it, the helper describes the grid to the server and adapts answers to it. Without it, you still get answer checking and readable errors. |
 | `headers` | An object, or a function returning one (it may be async), added to each request. |
 | `publishableKey` | A publishable key, sent as `x-api-key`. For calling the gateway from the browser. |
-| `getToken` | Returns your end user's token, called for every request and sent as `Authorization: Bearer …`. If it throws or returns nothing, the prompt fails with "Sign in to use the assistant." (`unauthenticated_user`) and nothing is sent. |
+| `getToken` | Returns your end user's token, called for every request and sent as `Authorization: Bearer …`. If it throws or returns nothing (`null`, `undefined` or `''`, at once or from a promise), the prompt fails with "Sign in to use the assistant." (`unauthenticated_user`) and nothing is sent. |
 | `additionalContext`, `privateMode`, `referenceId` | Sent in the request's `options`, as the stock resolver sends them. |
 
 ## Errors
@@ -61,7 +61,7 @@ The helper's own failures, each code exported as `<NAME>_CODE` beside its senten
 
 | `code` | Sentence | When |
 |---|---|---|
-| `unauthenticated_user` | `SIGN_IN`: "Sign in to use the assistant." | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. |
+| `unauthenticated_user` | `UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route's own sentence) | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. |
 | `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw. The user sees this sentence, never the text of what it threw; the original is in `cause`. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
@@ -108,7 +108,7 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 
 ## Status
 
-0.1.0, the first public release. Where this stands:
+0.1.0. Where this stands:
 [gridsay.com/features#status](https://gridsay.com/features#status). The API may change before 1.0.
 ESM only, no runtime dependencies besides `@gridsay/core`.
 

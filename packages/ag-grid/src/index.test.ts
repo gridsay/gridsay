@@ -17,8 +17,8 @@ import {
   NO_STATE_CODE,
   NOT_JSON,
   NOT_JSON_CODE,
-  SIGN_IN,
   type StructuredSchemaParams,
+  UNAUTHENTICATED_USER,
   UNAUTHENTICATED_USER_CODE,
 } from './index';
 
@@ -338,6 +338,9 @@ describe('authentication', () => {
 
   test.each([
     ['returns nothing', () => ''],
+    // As auth libraries return it for a signed-out user: must compile, and is refused the same way.
+    ['resolves to null', async (): Promise<string | null> => null],
+    ['returns undefined', () => undefined],
     [
       'throws',
       () => {
@@ -348,7 +351,7 @@ describe('authentication', () => {
     const fetch = mockFetch();
     const { ask } = setup({ getToken });
     await expect(ask('q')).rejects.toMatchObject({
-      message: SIGN_IN,
+      message: UNAUTHENTICATED_USER,
       code: UNAUTHENTICATED_USER_CODE,
     });
     expect(sent).toHaveLength(0);

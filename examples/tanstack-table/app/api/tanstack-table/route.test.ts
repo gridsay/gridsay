@@ -27,7 +27,11 @@ test('refuses in production until you add your sign-in check, and never calls Gr
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const response = await ask('production');
   expect(response.status).toBe(401);
-  expect(await response.json()).toMatchObject({ ok: false, code: 'unauthorized' });
+  expect(await response.json()).toMatchObject({
+    ok: false,
+    code: 'unauthenticated_user',
+    statusCode: 401,
+  });
   expect(upstream).not.toHaveBeenCalled();
 });
 

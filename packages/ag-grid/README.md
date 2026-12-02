@@ -22,13 +22,18 @@ For React, add `ag-grid-react`.
 
 ### 2. Register the AG Grid modules
 
-The helper reads the grid through two modules: `AiToolkitModule` from `ag-grid-enterprise` and `GridStateModule` from `ag-grid-community`. Register them with the modules your grid already uses (`AllEnterpriseModule` includes both).
+The helper reads the grid through two modules: `AiToolkitModule` from `ag-grid-enterprise` and `GridStateModule` from `ag-grid-community`. Register them with the modules your grid already uses (`AllEnterpriseModule` includes both). The assistant can only filter a column that has a filter, with its filter's module registered: the example below filters numbers and text, so it registers those two as well.
 
 ```ts
-import { GridStateModule, ModuleRegistry } from 'ag-grid-community';
+import {
+  GridStateModule,
+  ModuleRegistry,
+  NumberFilterModule,
+  TextFilterModule,
+} from 'ag-grid-community';
 import { AiToolkitModule } from 'ag-grid-enterprise';
 
-ModuleRegistry.registerModules([GridStateModule, AiToolkitModule]);
+ModuleRegistry.registerModules([GridStateModule, AiToolkitModule, NumberFilterModule, TextFilterModule]);
 ```
 
 ### 3. Add a server route
@@ -41,7 +46,10 @@ const isSignedIn = async (_request: Request) => false;
 
 export async function POST(request: Request) {
   if (!(await isSignedIn(request))) {
-    return Response.json({ ok: false, message: 'Sign in to use the assistant.' }, { status: 401 });
+    return Response.json(
+      { ok: false, code: 'unauthenticated_user', message: 'Sign in to use the assistant.' },
+      { status: 401 },
+    );
   }
   const response = await fetch('https://api.gridsay.com/api/v1/aggrid/prompt', {
     method: 'POST',
@@ -75,7 +83,12 @@ import { useRef } from 'react';
 
 type Order = { country: string; amount: number; date: string };
 
-const columnDefs: ColDef<Order>[] = [{ field: 'country' }, { field: 'amount' }, { field: 'date' }];
+// A column the assistant may filter needs a filter; sorting is on by default.
+const columnDefs: ColDef<Order>[] = [
+  { field: 'country', filter: 'agTextColumnFilter' },
+  { field: 'amount', filter: 'agNumberColumnFilter' },
+  { field: 'date' },
+];
 
 export function Orders({ rowData }: { rowData: Order[] }) {
   const assistant = useRef<AgGridAssistant | null>(null);
@@ -148,7 +161,7 @@ A declined question has `status` 422 and `code` `query_not_understood`, and the 
 | `url` | Required. Where the question is posted: your route. To call Gridsay from the browser with a publishable key, use `https://api.gridsay.com/api/v1/aggrid/prompt`; the key needs your site's origin and a way to identify end users, both set in the console. |
 | `schema` | Passed as it is to `getStructuredSchema`: `exclude` (`'aggregation'`, `'filter'`, `'sort'`, `'pivot'`, `'columnVisibility'`, `'columnSizing'`, `'rowGroup'`) and `columns` (a `description` and `includeSetValues` per column id). |
 | `headers` | Extra request headers, or a function that returns them. |
-| `publishableKey`, `getToken` | For calling Gridsay from the browser. `publishableKey` is sent as `x-api-key`; `getToken` returns the signed-in user's token, sent as a bearer token. |
+| `publishableKey`, `getToken` | For calling Gridsay from the browser. `publishableKey` is sent as `x-api-key`; `getToken` returns the signed-in user's token, sent as a bearer token, or nothing (`null` or `undefined`, at once or from a promise) when they are signed out. |
 | `additionalContext` | Extra text for the assistant about your grid. |
 | `privateMode` | Gridsay stores counters only, never the question or the answer. |
 | `referenceId` | Your id for the end user. |
@@ -175,7 +188,7 @@ From the helper itself, with no gateway involved. Each code is exported as `<NAM
 | `no_schema` | `NO_SCHEMA`: "The assistant can't read this grid's schema. Register AiToolkitModule and GridStateModule." | The grid gave no schema. Nothing was sent. | Register both modules (step 2). |
 | `no_state` | `NO_STATE`: "The assistant can't read this grid's state. Register AiToolkitModule and GridStateModule." | The grid gave no state. Nothing was sent. | Register both modules (step 2). |
 | `cannot_apply` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | The grid refused the answer in `setState` and was put back as it was. What the grid threw is in `error.cause`. | Ask again. If it repeats, read `error.cause`. |
-| `unauthenticated_user` | `SIGN_IN`: "Sign in to use the assistant." | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. | Sign the user in, or fix `getToken` or your route's sign-in check. |
+| `unauthenticated_user` | `UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route's own sentence) | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. | Sign the user in, or fix `getToken` or your route's sign-in check. |
 | `unexpected_error` | `INVALID_ANSWER` | Your `headers` function threw. What it threw is in `error.cause`. | Fix `headers`. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request did not get an answer, or the answer was cut off. `error.status` is set when a response arrived. | Check that your route is running, then ask again. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `error.status` 404 usually means a wrong route path. | Check `url` and your route. |

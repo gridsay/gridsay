@@ -13,7 +13,7 @@ import {
   GridsayError,
   NO_SCHEMA,
   NO_SCHEMA_CODE,
-  SIGN_IN,
+  UNAUTHENTICATED_USER,
 } from './index';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -158,7 +158,11 @@ describe('server route', () => {
     vi.stubGlobal('fetch', upstream);
     const response = await compile()(request());
     expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ ok: false, message: SIGN_IN });
+    expect(await response.json()).toEqual({
+      ok: false,
+      code: 'unauthenticated_user',
+      message: UNAUTHENTICATED_USER,
+    });
     expect(upstream).not.toHaveBeenCalled();
   });
 
@@ -460,6 +464,23 @@ const GATEWAY_CODES = [
   'query_not_understood',
 ];
 
+/** The rows of a Markdown table whose first cell is the backticked `code`. */
+const rowOf = (text: string, code: string) =>
+  text.split('\n').filter((line) => line.startsWith(`| \`${code}\` |`));
+
+/** The codes in the first column of the error tables: those headed `code`, or Error. */
+function codeColumn(text: string) {
+  const tables = text
+    .split(/\n(?!\|)/)
+    .map((block) => block.split('\n').filter((l) => l.startsWith('|')));
+  return tables
+    .filter((rows) => /^\| (`code`|Error) \|/.test(rows[0] ?? ''))
+    .flatMap((rows) => rows.slice(2))
+    .flatMap((row) => [...(row.split('|')[1] ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? ''));
+}
+
+const ANY_CODE = '([a-z]+(?:_[a-z]+)*)';
+
 const packages = {
   '@gridsay/core': { text: read('../../core/README.md'), exports: core as Record<string, unknown> },
   '@gridsay/ag-grid': { text: readme, exports: helper as Record<string, unknown> },
@@ -479,9 +500,7 @@ describe.each(Object.entries(packages))('%s README and its codes', (_, { text, e
     expect(codes.length).toBeGreaterThanOrEqual(5);
     for (const [key, code] of codes) {
       expect(text, key).toContain(`\`${code}\``);
-      // "Not signed in" is one code, shared with the gateway, beside the SIGN_IN sentence.
-      const sentenceKey =
-        key === 'UNAUTHENTICATED_USER_CODE' ? 'SIGN_IN' : key.replace(/_CODE$/, '');
+      const sentenceKey = key.replace(/_CODE$/, '');
       const sentence = exports[sentenceKey];
       if (typeof sentence === 'string') {
         expect(text, sentenceKey).toContain(`\`${sentenceKey}\``);
@@ -491,16 +510,48 @@ describe.each(Object.entries(packages))('%s README and its codes', (_, { text, e
   });
 
   test('every code it names is an exported constant or one of the gateway codes', () => {
-    const named = [...text.matchAll(/[`'"]([a-z]+(?:_[a-z]+)+)[`'"]/g)].map(
-      (match) => match[1] ?? '',
-    );
+    const named = [
+      // Anywhere, a quoted snake_case word.
+      ...[...text.matchAll(/[`'"]([a-z]+(?:_[a-z]+)+)[`'"]/g)].map((match) => match[1] ?? ''),
+      // Where only a code can stand, single words too: the tables' code column, "`code` `x`",
+      // a sentence followed by its code in brackets, and a comparison with `code`.
+      ...codeColumn(text),
+      ...[...text.matchAll(new RegExp(`\`code\` \`${ANY_CODE}\``, 'g'))].map((m) => m[1] ?? ''),
+      ...[...text.matchAll(new RegExp(`"[^"\n]+" \\(\`${ANY_CODE}\`\\)`, 'g'))].map(
+        (m) => m[1] ?? '',
+      ),
+      ...[...text.matchAll(new RegExp(`code === '${ANY_CODE}'`, 'g'))].map((m) => m[1] ?? ''),
+    ];
+    expect(codeColumn(text).length).toBeGreaterThanOrEqual(5);
     const known = new Set([...codes.map(([, code]) => code), ...GATEWAY_CODES]);
     for (const code of named) expect(known, code).toContain(code);
   });
 
-  test('says a 401 is unauthenticated_user, and that not_json is not', () => {
-    expect(text).toMatch(/401[^\n]*`unauthenticated_user`/);
-    expect(text).toMatch(/`not_json`[^\n]*401[^\n]*`unauthenticated_user` instead/);
+  test('the unauthenticated_user row gives both causes, and the sentence a 401 may bring', () => {
+    const [row = ''] = rowOf(text, 'unauthenticated_user');
+    expect(rowOf(text, 'unauthenticated_user')).toHaveLength(1);
+    expect(row).toContain(
+      '`getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code.',
+    );
+    expect(row).toContain(
+      '`UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route\'s own sentence)',
+    );
+  });
+
+  test('a route in it refuses a signed-out caller with a 401 and unauthenticated_user', () => {
+    const blocks = [...text.matchAll(/```\w*\n([\s\S]*?)```/g)].map((match) => match[1] ?? '');
+    const routes = blocks.filter((code) => code.includes('export async function POST'));
+    const refusals = routes.flatMap((code) => [
+      ...code.matchAll(/Response\.json\(([^;]*?)\{ status: 401 \},?\s*\)/g),
+    ]);
+    // Every route refuses someone, so a route without a matching 401 means this check went blind.
+    expect(refusals.length).toBeGreaterThanOrEqual(routes.length);
+    for (const [refusal] of refusals) expect(refusal).toContain("code: 'unauthenticated_user'");
+  });
+
+  test('the not_json row sends a 401 to unauthenticated_user', () => {
+    expect(rowOf(text, 'not_json')).toHaveLength(1);
+    expect(rowOf(text, 'not_json')[0]).toContain('(a 401 is `unauthenticated_user` instead)');
   });
 
   test('says to compare codes, never messages', () => {
@@ -531,7 +582,10 @@ describe('what the AG Grid README says each local code means', () => {
   test('unauthenticated_user, unexpected_error, connection_failed, not_json, invalid_answer', async () => {
     const thrown = new Error('mine');
     const signIn = await failure(() => ({ getToken: () => '' }));
-    expect(signIn.error).toMatchObject({ code: 'unauthenticated_user', message: core.SIGN_IN });
+    expect(signIn.error).toMatchObject({
+      code: 'unauthenticated_user',
+      message: core.UNAUTHENTICATED_USER,
+    });
     expect(core.UNAUTHENTICATED_USER_CODE).toBe('unauthenticated_user');
     expect(signIn.upstream).not.toHaveBeenCalled();
 
@@ -547,7 +601,7 @@ describe('what the AG Grid README says each local code means', () => {
       expect(refused.error).toMatchObject({
         code: 'unauthenticated_user',
         status: 401,
-        message: core.SIGN_IN,
+        message: core.UNAUTHENTICATED_USER,
       });
     }
     const said = await failure(
@@ -563,6 +617,9 @@ describe('what the AG Grid README says each local code means', () => {
     expect(named.error).toMatchObject({ code: 'invalid_api_key', status: 401 });
     expect(squash(readme)).toContain(
       'A 401 from your own route has status 401 and code `unauthenticated_user`, unless its body names another code.',
+    );
+    expect(squash(readme)).toContain(
+      'A caller your route turns away gets `status` 401, `code` `unauthenticated_user` and the sentence your route sent',
     );
 
     const headers = await failure(() => ({
@@ -624,5 +681,76 @@ describe('what the AG Grid README says each local code means', () => {
       .catch((caught: unknown) => caught);
     expect(error).toMatchObject({ code: 'no_state', message: helper.NO_STATE });
     expect(upstream).not.toHaveBeenCalled();
+  });
+});
+
+describe('the questions the README asks', () => {
+  /**
+   * What each question in the README's code needs from the React example's columns: the filters
+   * a column may have, and the columns to sort or group by. A new question needs an entry here.
+   */
+  const NEEDS: Record<
+    string,
+    { filter?: Record<string, string[]>; sort?: string[]; group?: string[] }
+  > = {
+    'orders over 500 from Germany': {
+      filter: {
+        amount: ['agNumberColumnFilter'],
+        country: ['agTextColumnFilter', 'agSetColumnFilter'],
+      },
+    },
+    'orders over 500 from Germany, newest first': {
+      filter: {
+        amount: ['agNumberColumnFilter'],
+        country: ['agTextColumnFilter', 'agSetColumnFilter'],
+      },
+      sort: ['date'],
+    },
+    // The errors section's example of a question the assistant declines: it needs none of these.
+    'make a chart of orders by country': {},
+  };
+  const MODULE_OF: Record<string, string> = {
+    agNumberColumnFilter: 'NumberFilterModule',
+    agTextColumnFilter: 'TextFilterModule',
+    agSetColumnFilter: 'SetFilterModule',
+    agDateColumnFilter: 'DateFilterModule',
+  };
+
+  type Column = { field?: string; filter?: unknown; sortable?: boolean; enableRowGroup?: boolean };
+  const react = codeBlocks.find((block) => block.code.includes('<AgGridReact'))?.code ?? '';
+  const literal = /const columnDefs[^=]*=\s*(\[[\s\S]*?\]);/.exec(react)?.[1] ?? '[]';
+  const columns: Column[] = new Function(`return ${literal};`)();
+  const registered =
+    /registerModules\(\[([^\]]*)\]\)/
+      .exec(codeBlocks.map((block) => block.code).join('\n'))?.[1]
+      ?.split(',')
+      .map((name) => name.trim()) ?? [];
+  const questions = codeBlocks.flatMap((block) =>
+    [...block.code.matchAll(/\bask\('([^']+)'\)/g)].map((match) => match[1] ?? ''),
+  );
+
+  test('the React example has its columns and registers modules', () => {
+    expect(columns.map((column) => column.field)).toEqual(['country', 'amount', 'date']);
+    expect(registered).toEqual(expect.arrayContaining(['GridStateModule', 'AiToolkitModule']));
+    expect(questions.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test.each(questions)('"%s" can be done by the example grid', (question) => {
+    expect(Object.keys(NEEDS), 'a question without an entry in NEEDS').toContain(question);
+    const needs = NEEDS[question] ?? {};
+    const column = (field: string) => columns.find((candidate) => candidate.field === field);
+    for (const [field, filters] of Object.entries(needs.filter ?? {})) {
+      const filter = column(field)?.filter;
+      expect(filters, `${field} needs one of these filters`).toContain(filter);
+      const module = MODULE_OF[String(filter)] ?? '';
+      expect(registered, `${String(filter)} needs ${module} registered`).toContain(module);
+    }
+    for (const field of needs.sort ?? []) {
+      expect(column(field), field).toBeDefined();
+      expect(column(field)?.sortable, `${field} must stay sortable`).not.toBe(false);
+    }
+    for (const field of needs.group ?? []) {
+      expect(column(field)?.enableRowGroup, `${field} needs enableRowGroup`).toBe(true);
+    }
   });
 });

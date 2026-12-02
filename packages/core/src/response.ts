@@ -4,7 +4,7 @@ import { GridsayError, type GridsayErrorDetails } from './error';
 export const CONNECTION_FAILED = 'The connection was interrupted. Try again.';
 export const NOT_JSON = "The assistant couldn't respond. Try again.";
 export const INVALID_ANSWER = "The assistant couldn't complete your request. Try again.";
-export const SIGN_IN = 'Sign in to use the assistant.';
+export const UNAUTHENTICATED_USER = 'Sign in to use the assistant.';
 /**
  * Not signed in: no token from `getToken`, or a 401 that names no other code. The gateway's own
  * code for the same thing, so one check covers both.
@@ -112,7 +112,10 @@ export async function readEnvelope(response: Response): Promise<Record<string, u
   }
   // A 401 means "not signed in" unless the body names another code, such as `invalid_api_key`.
   if (status === 401 && !(isRecord(body) && isString(body.code))) {
-    const sent = isRecord(body) && isString(body.message) && body.message ? body.message : SIGN_IN;
+    const sent =
+      isRecord(body) && isString(body.message) && body.message
+        ? body.message
+        : UNAUTHENTICATED_USER;
     const details: GridsayErrorDetails = { code: UNAUTHENTICATED_USER_CODE, status };
     if (isRecord(body) && isString(body.detail)) details.detail = body.detail;
     throw new GridsayError(sent, details);
