@@ -10,8 +10,10 @@ npm install @gridsay/mui-x-data-grid
 
 MUI X Data Grid Premium is MUI's commercial product, not part of Gridsay's service. This helper is
 compatible with it: peer dependency `@mui/x-data-grid-premium` 9.18 or a later 9.x release
-(`^9.18.0`), tested with 9.18.0; other major versions are not tested. You need your own MUI X
-Premium licence; without one, MUI shows its watermark.
+(`^9.18.0`), tested with 9.18.0; other major versions are not tested. In a project on another
+version, such as 9.17 or a future 10.x, npm 7 and later stop the install with an `ERESOLVE` error;
+pnpm and yarn only warn. You need your own MUI X Premium licence; without one, MUI shows its
+watermark.
 
 ## What leaves the browser
 
@@ -25,7 +27,11 @@ With every question, the resolver posts to your `url`:
 - with `apiRef`, the grid as it is now: the features you switched off, per-column limits, the
   values and labels of singleSelect options, and the filters (with the values typed or picked in
   them), sorting, grouping, aggregation and pivot;
-- `additionalContext`, `privateMode` and `referenceId`, when you set them.
+- `additionalContext`, `privateMode` and `referenceId`, when you set them;
+- in the headers: `content-type`, your own `headers`, `x-api-key` with your `publishableKey`, and
+  `Authorization: Bearer …` with the end user's token from `getToken`, each only when you set it.
+  The helper calls `fetch` with its default credentials mode, so the browser adds your cookies
+  only when `url` is on the page's own origin.
 
 The helper sends no rows, row ids or selection of its own.
 
@@ -122,26 +128,34 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   applied, so its error cannot be shown there; the rows are simply not selected.
 - **The grid is unmounted while a question is out.** Once `apiRef` no longer points at the grid
   the question was asked on, the helper does nothing more to that grid: it does not leave pivot
-  mode, select rows or keep waiting for it, so the next question, on a new grid, is not held up.
-  It resolves with the answer.
-- **The grid is a version the helper was not tested with.** The helper detects only this: the
-  grid's private API, or one of the root props it reads (`disableColumnFilter`,
+  mode, select rows or keep waiting for it. Questions are queued per grid: a grid mounted on the
+  same `apiRef` sends its first question at once, in a new conversation, without waiting for the
+  old grid's reply, and that reply, when it arrives, touches neither grid.
+- **The grid is a version the helper was not tested with.** The helper notices this only when a
+  read fails: the grid's private API, or one of the root props it reads (`disableColumnFilter`,
   `disableColumnSorting`, `disableRowGrouping`, `disableAggregation`, `disablePivoting`,
-  `rowSelection`, `rowGroupingColumnMode`), is missing. It then prints one console warning per
-  resolver and the question goes ahead. It sends what it could read, does not tell the server
-  which features you switched off (the grid still ignores the parts of an answer for those), and
-  skips its own steps that depend on those props: moving a grouped column's sort to the grouping
-  column, selecting the top rows itself (the grid selects as it does by default), and keeping a
-  chart's aggregation. Other changes in a grid version the helper was not tested with may go
-  unnoticed; that is why the tested version is stated.
+  `rowSelection`, `rowGroupingColumnMode`), is missing, or reading `state.filter`,
+  `state.sorting`, `state.rowGrouping`, `state.aggregation`, `state.pivoting`,
+  `state.chartsIntegration` or `state.rows` throws. It then prints one console warning per
+  resolver, naming what it could not read, and the question goes ahead with what it could read.
+  The grid's current view is sent whole or not at all, so the server keeps the conversation's last
+  answer rather than being told a part is empty. Without the root props, the helper does not tell
+  the server which features you switched off (the grid still ignores the parts of an answer for
+  those), and skips its own steps that depend on them: moving a grouped column's sort to the
+  grouping column, selecting the top rows (the grid is not asked to either, because its own
+  selection throws when asked for more rows than its filters leave), and keeping a chart's
+  aggregation. The one failure that refuses a question is `getAllColumns` throwing: without the
+  columns there is nothing to describe, and the question fails with `unexpected_error`. A change
+  that makes no read fail, such as a prop that keeps its name but changes its meaning, is not
+  noticed.
 
 ## Limits
 
 - Grid-wide switches (`disable…`, `rowSelection`, `rowGroupingColumnMode`, `dataSource`) are not
   in the grid's public API. The helper reads them from the grid's internal props, tested with
   `@mui/x-data-grid-premium` 9.18.0. If a later version moves them, the helper warns once and
-  skips its own steps that depend on them rather than guess. An optional prop such as `dataSource`
-  cannot be told apart from one that moved.
+  skips its own steps that depend on them rather than guess (see above). An optional prop such as
+  `dataSource` cannot be told apart from one that moved.
 - With a data source, top N selects at most the rows of the loaded page.
 - In single grouping-column mode, all group levels share one sort direction: the first grouped
   column in the sort decides it.
@@ -156,7 +170,8 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 
 ## Versioning
 
-`@gridsay/mui-x-data-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly.
+`@gridsay/mui-x-data-grid` follows semver from its first major release. It pins `@gridsay/core`
+exactly.
 
 - **Codes are the contract; sentences are not.** Match on `error.code`. The sentences
   (`error.message`, and the exported `INVALID_ANSWER`, `CONNECTION_FAILED` and the others) are for
@@ -169,9 +184,10 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 
 Where the promise ends: the helper is tested with `@mui/x-data-grid-premium` 9.18.0. A later grid
 release that changes its own `onPrompt` contract or the properties the helper reads is outside this
-guarantee until a helper release names it as tested. The helper notices only the missing props
-named above, and warns; other changes may go unnoticed. Its own types (`PromptResolver`, what
-`apiRef` accepts) are declared in this package and do not change with the grid.
+guarantee until a helper release names it as tested. The helper notices only the failed reads
+named above, and warns; a change that makes no read fail is not noticed. Its own types
+(`PromptResolver`, what `apiRef` accepts) are declared in this package and do not change with the
+grid.
 
 To check this package's types against a release of the grid by hand, build it and run
 `node packages/mui-x-data-grid/compat/check.mjs 9.18.0` (or `9` for the newest 9.x). It is not in

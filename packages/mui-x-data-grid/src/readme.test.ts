@@ -116,11 +116,21 @@ describe('what the README must say', () => {
     );
     expect(text).toContain('the helper does nothing more to that grid');
     expect(text).toContain(
-      'It then prints one console warning per resolver and the question goes ahead.',
+      'It then prints one console warning per resolver, naming what it could not read, and the question goes ahead with what it could read.',
     );
     expect(text).toContain(
-      'Other changes in a grid version the helper was not tested with may go unnoticed; that is why the tested version is stated.',
+      'The one failure that refuses a question is `getAllColumns` throwing: without the columns there is nothing to describe, and the question fails with `unexpected_error`.',
     );
+    expect(text).toContain(
+      'A change that makes no read fail, such as a prop that keeps its name but changes its meaning, is not noticed.',
+    );
+    expect(text).toContain(
+      'npm 7 and later stop the install with an `ERESOLVE` error; pnpm and yarn only warn.',
+    );
+    expect(text).toContain(
+      "the browser adds your cookies only when `url` is on the page's own origin",
+    );
+    expect(text).not.toMatch(/may go unnoticed|is not held up/);
     expect(text).not.toMatch(/refuses (before sending|with `unexpected_error`)/);
     expect(text).not.toContain('treats every feature as switched on');
   });
@@ -128,7 +138,7 @@ describe('what the README must say', () => {
   test('the versioning rule: codes are the contract, majors only for breaks', () => {
     const text = squash(readme);
     for (const sentence of [
-      '`@gridsay/mui-x-data-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly.',
+      '`@gridsay/mui-x-data-grid` follows semver from its first major release. It pins `@gridsay/core` exactly.',
       '**Codes are the contract; sentences are not.** Match on `error.code`. The sentences (`error.message`, and the exported `INVALID_ANSWER`, `CONNECTION_FAILED` and the others) are for people and may be reworded in a minor.',
       '**A major** for anything that breaks what this package exports, whether the change is here or in `@gridsay/core`: a removed or changed export, type, option or error code, or a new required method or prop on what it accepts from the grid (`apiRef`).',
       '**A minor** for what only adds: a new optional field on `GridsayError` or on an answer, a new option, a new error code.',
