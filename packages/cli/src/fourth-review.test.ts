@@ -45,7 +45,8 @@ describe('2. the home folder is not a project', () => {
     git(root, 'init', '-q');
     harness.ctx.cwd = root;
     await harness.signIn();
-    harness.ctx.env.PATH = `${path.join(home, '.local/bin')}${path.delimiter}/bin`;
+    // Only the git under the home folder: on Linux /bin is /usr/bin, which has one too.
+    harness.ctx.env.PATH = path.join(home, '.local/bin');
     expect(await harness.run('init', '--json', '--yes')).toBe(0);
     expect(read(root, '.gitignore')).toBe('/.env.local\n');
   });
@@ -56,7 +57,7 @@ describe('2. the home folder is not a project', () => {
     mkdirSync(bin, { recursive: true });
     symlinkSync('/usr/bin/git', path.join(bin, 'git'));
     await signedIn(root);
-    harness.ctx.env.PATH = `${bin}${path.delimiter}/bin`;
+    harness.ctx.env.PATH = bin;
     expect(await harness.run('init', '--yes')).toBe(7);
     expect(harness.stderr).toContain(`${path.join(bin, 'git')}`);
     expect(harness.stderr).toContain('inside a node_modules folder');

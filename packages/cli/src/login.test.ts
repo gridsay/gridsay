@@ -161,6 +161,8 @@ describe('the site', () => {
     try {
       harness.ctx.env.GRIDSAY_API_URL = `http://127.0.0.1:${port}`;
       harness.ctx.fetch = globalThis.fetch;
+      // A real request needs the real time limit, not the harness's few milliseconds.
+      harness.ctx.abortAfter = (ms) => AbortSignal.timeout(ms);
       expect(await harness.run('login', '--no-wait', '--json')).toBe(0);
       expect(harness.stderr).toContain(`Using http://127.0.0.1:${port}`);
     } finally {
