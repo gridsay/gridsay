@@ -1,29 +1,21 @@
 import { z } from 'zod';
 import {
   CLI_AUTHORIZATION_TTL_SECONDS,
-  CLI_CLIENT_NAME,
   CLI_KEYS_PER_TOKEN,
   CLI_POLL_INTERVAL_SECONDS,
   CLI_SCOPES,
   CLI_TOKEN_PREFIX,
   CLI_TOKEN_TTL_SECONDS,
   type CliAuthorization,
-  type CliAuthorizationReview,
   type CliCreatedKey,
-  type CliEvent,
-  type CliEvents,
   type CliKey,
   type CliSession,
   type CliSetup,
-  type CliTokenInfo,
   type CliTokenPoll,
-  cliApproveRequestSchema,
   cliAuthorizationStartSchema,
   cliCreateKeyRequestSchema,
-  cliEventsQuerySchema,
   cliSetupQuerySchema,
   cliTokenRequestSchema,
-  cliUserCodeInputSchema,
 } from '../contract/cli-auth';
 import {
   API_KEY_PREFIX,
@@ -31,6 +23,16 @@ import {
   type ErrorCode,
   type ErrorResponse,
 } from '../contract/shared';
+import {
+  CLI_CLIENT_NAME,
+  type CliAuthorizationReview,
+  type CliEvent,
+  type CliEvents,
+  type CliTokenInfo,
+  cliApproveRequestSchema,
+  cliEventsQuerySchema,
+  cliUserCodeInputSchema,
+} from './console-contract';
 
 /**
  * An in-memory stand-in for gridsay.com's command-line sign-in API, for testing the tool. Test

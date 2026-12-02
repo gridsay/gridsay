@@ -35,19 +35,24 @@ destination is checked by its real path, and `init` refuses to write through a s
 
 | File | What |
 |---|---|
-| `.env.local` (or `--env-file`) | `GRIDSAY_URL` and `GRIDSAY_SECRET_KEY`. Lines already there are kept. The file is always left readable only by you (0600); if it was readable by others, `init` says it tightened it. A variable that is already set is left alone unless you pass `--force`. |
+| `.env.local` (or `--env <file>`) | `GRIDSAY_URL` and `GRIDSAY_SECRET_KEY`. Lines already there are kept. The file is always left readable only by you (0600); if it was readable by others, `init` says it tightened it. A variable that is already set is left alone unless you pass `--force`. |
 | `.gitignore` | One line, `/.env.local`, if git does not already ignore the env file; created if missing. If the env file is already committed, `init` stops (exit 7) and writes nothing. If the project is in a git repository but git cannot be run, `init` also stops (exit 7): it will not write a secret it cannot check. |
 | `app/api/<route>/route.ts` | The server route: it adds your secret key and forwards each question to Gridsay. `<route>` is `ai-assistant` (MUI X), `tanstack-table` or `ag-grid`. `.js` in a JavaScript project. |
 | `app/api/<route>/authorize.ts` | Who may spend your credits. As written it allows requests under `next dev` and **refuses every request anywhere else until you replace it with your app's own sign-in check**. |
 | `app/api/<route>/env.ts` | Reads the two variables. |
 
-**What it runs.** `git`, to check the env file is ignored. It does **not** run your package
-manager unless you pass `--run-package-manager`: installing runs your project's own code (pnpm
-hooks, lifecycle scripts, registry settings), so by default `init` prints the exact command,
-such as `pnpm add @gridsay/mui-x-data-grid`, as the first thing left to do. With the flag it runs
-it first, before it signs in or creates a key, and prints only whether it worked, never its
-output. The packages are not on npm yet, so the install fails until they are. No child process
-gets any `GRIDSAY_*` variable.
+**What it runs.** Only `git`, to check the env file is ignored, and your browser, to sign in.
+It finds them itself, outside the project and its repository, runs them by full path with no
+shell, and gives them only `PATH`, `HOME`, `LANG`, `LC_*` and `TMPDIR` (on Windows also
+`SystemRoot` and `ComSpec`) from your environment: no `GIT_*` variable and none of your tokens.
+In a git repository where git cannot be run that way, or answers for another repository, `init`
+writes no secret (exit 7).
+
+It **never runs your package manager**: installing runs the project's own code (hooks,
+lifecycle scripts, registry settings). It prints the exact command, such as
+`pnpm add @gridsay/mui-x-data-grid`, as the first thing left to do; `--package-manager` only
+picks which command that is when no lockfile decides it. The packages are not on npm yet, so the
+install fails until they are.
 
 The route forwards with `redirect: 'error'`, so your key is never sent on to where a redirect
 points. It never edits your components. It prints the change to make, taken from the table package's
@@ -72,7 +77,10 @@ The sign-in is kept in `~/.config/gridsay/credentials.json` (`$XDG_CONFIG_HOME/g
 written inside your project or its git repository: a config folder that resolves there is refused.
 `GRIDSAY_CLI_TOKEN` in the environment is used instead when set.
 
-**To revoke it:** `gridsay logout`. An owner or admin can also revoke any command-line sign-in at
+**To revoke it:** `gridsay logout`. It removes the saved sign-in even when gridsay.com cannot be
+reached, and then says the server did not confirm the revocation; the sign-in still ends within
+the hour. With `GRIDSAY_CLI_TOKEN` set, it revokes that token and leaves the saved sign-in as it
+is, saying so. An owner or admin can also revoke any command-line sign-in at
 [gridsay.com/app/keys](https://gridsay.com/app/keys), under "Command-line sign-ins". Keys it created
 stay until you delete them there.
 
@@ -82,8 +90,8 @@ With `--json`, every command prints exactly one JSON object on stdout, described
 Schema in [`output.schema.json`](output.schema.json) (also `@gridsay/cli/output.schema.json`, and
 as zod schemas from `@gridsay/cli`). Successes have `"ok": true`; failures are
 `{ "ok": false, "command", "code", "message" }`, with the exit code below. In JSON mode the tool
-never asks a question: what it cannot decide (several tables; with `--run-package-manager`, no
-lockfile) is an error naming the flag to pass, and `init` needs `--yes` to change anything.
+never asks a question: what it cannot decide (several tables) is an error naming the flag to
+pass, and `init` needs `--yes` to change anything.
 
 `message` and every other field are the tool's own words. Text that comes from the server or
 from a name someone typed (organization and account names, key names, the server's reason for a
@@ -103,11 +111,11 @@ gridsay verify --json --timeout 120   # → { status: "answered" }, or exit 10 w
 Apply `nextSteps` in order. `install` (first, when present) is the exact install command: it runs
 the project's package manager, so run it only if the developer agrees. `component` is the change
 to the grid component (with code), and `authorize` is the file the developer must finish before
-deploying. `install.status` in the output is `not_run` unless `--run-package-manager` was passed.
+deploying. `install.status` is `not_run`, or `skipped` when the package is already installed.
 
 | Command | Flags |
 |---|---|
-| `init` | `--table mui-x\|tanstack-table\|ag-grid`, `--package-manager npm\|pnpm\|yarn\|bun`, `--env-file <file>`, `--name <key name>` (default `CLI · <machine>`), `--tier fast\|standard\|max\|auto` (default `fast`), `--force`, `--dry-run`, `--yes`, `--run-package-manager`, `--no-open` |
+| `init` | `--table mui-x\|tanstack-table\|ag-grid`, `--package-manager npm\|pnpm\|yarn\|bun` (picks the install command printed), `--env <file>` (default `.env.local`), `--name <key name>` (default `CLI · <machine>`), `--tier fast\|standard\|max\|auto` (default `fast`), `--force`, `--dry-run`, `--yes`, `--no-open` |
 | `verify` | `--timeout <seconds>` (120), `--since <ISO time>` (default: when you signed in) |
 | `login` | `--no-wait`, `--continue`, `--timeout <seconds>` (600), `--device-name <name>`, `--no-open` |
 | `whoami`, `keys`, `logout` | none |
@@ -123,9 +131,16 @@ Every command also takes `--json` and `--debug` (stack traces on unexpected erro
 | 4 | The sign-in was denied |
 | 5 | The sign-in expired or is no longer valid: start again |
 | 6 | Refused: not an owner or admin, five keys already created, or the plan's limit |
-| 7 | The env file is committed to git, or git cannot be run in a git repository |
+| 7 | The env file is committed to git, or, in a git repository, git cannot be run from outside the project or answers for another repository |
 | 8 | Network failure, Gridsay unavailable or not answering within 30 seconds, an answer the tool refuses, or rate-limited |
 | 10 | Still waiting at `--timeout` (a stalled request counts): run the same command again |
+
+## In a project you did not write
+
+`npx @gridsay/cli` inside a project runs the copy of the tool in that project's `node_modules`
+if there is one, so a project can replace the tool with its own code. In a project someone else
+wrote, install the tool globally (`npm install -g @gridsay/cli`, or `pnpm add -g`), check
+`which gridsay` points outside the project, and run `gridsay init` from the project's folder.
 
 ## Testing against another server
 

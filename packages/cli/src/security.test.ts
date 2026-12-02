@@ -39,13 +39,12 @@ async function signedIn(root: string) {
   await harness.signIn();
 }
 
-describe('1. the package manager runs the project’s code', () => {
+describe('1. the package manager runs the project’s code, so the tool never runs it', () => {
   test('init does not run it by default, and returns the exact command as a next step', async () => {
     const root = fixture({ dependencies: MUI, lockfile: 'pnpm-lock.yaml' });
     await signedIn(root);
     expect(await harness.run('init', '--json', '--yes')).toBe(0);
     const output = initOutputSchema.parse(harness.json());
-    expect(harness.installs).toEqual([]);
     expect(output.install).toEqual({
       command: 'pnpm add @gridsay/mui-x-data-grid',
       status: 'not_run',
@@ -54,20 +53,6 @@ describe('1. the package manager runs the project’s code', () => {
       id: 'install',
       code: 'pnpm add @gridsay/mui-x-data-grid',
     });
-  });
-
-  test('--run-package-manager runs it before any key exists or is written', async () => {
-    const root = fixture({ dependencies: MUI, lockfile: 'pnpm-lock.yaml' });
-    await signedIn(root);
-    let seen: { keys: number; envFile: boolean } | undefined;
-    harness.state.install = () => {
-      seen = { keys: keyRequests().length, envFile: existsSync(path.join(root, '.env.local')) };
-      return { code: 0, stdout: '', stderr: '' };
-    };
-    expect(await harness.run('init', '--json', '--yes', '--run-package-manager')).toBe(0);
-    expect(harness.installs).toEqual([['pnpm', 'add', '@gridsay/mui-x-data-grid']]);
-    expect(seen).toEqual({ keys: 0, envFile: false });
-    expect(keyRequests()).toHaveLength(1);
   });
 
   test('a child process never inherits GRIDSAY_* variables', async () => {
@@ -92,7 +77,7 @@ describe('2. writes stay inside the project, and out of tracked files', () => {
     const root = fixture({ dependencies: MUI, files: { '.gitignore': 'conf\n' } });
     symlinkSync(away, path.join(root, 'conf'));
     await signedIn(root);
-    expect(await harness.run('init', '--json', '--yes', '--env-file', 'conf/.env.local')).toBe(2);
+    expect(await harness.run('init', '--json', '--yes', '--env', 'conf/.env.local')).toBe(2);
     expect(harness.json()).toMatchObject({ code: 'unsafe_path' });
     expect(existsSync(path.join(away, '.env.local'))).toBe(false);
     expect(keyRequests()).toEqual([]);
@@ -214,30 +199,6 @@ describe('4. files holding a secret are readable only by the user', () => {
   });
 });
 
-describe('5. a child process’s output is never printed', () => {
-  test('an installer that echoes the secrets already in the env file', async () => {
-    const root = fixture({
-      dependencies: MUI,
-      lockfile: 'pnpm-lock.yaml',
-      files: {
-        '.gitignore': '.env*\n',
-        '.env.local':
-          'GRIDSAY_URL=https://api.gridsay.com\nGRIDSAY_SECRET_KEY=sk_gs_existing_secret_1\nDATABASE_PASSWORD=hunter2hunter2\n',
-      },
-    });
-    harness = createHarness({ cwd: root });
-    harness.secrets.add('sk_gs_existing_secret_1');
-    harness.secrets.add('hunter2hunter2');
-    harness.state.install = () => ({
-      code: 1,
-      stdout: 'sk_gs_existing_secret_1',
-      stderr: 'failed near sk_gs_existing_secret_1 and hunter2hunter2',
-    });
-    expect(await harness.run('init', '--yes', '--run-package-manager')).toBe(0);
-    expect(harness.stdout).toContain('pnpm add @gridsay/mui-x-data-grid exited with status 1.');
-  });
-});
-
 describe('7. git cannot be run', () => {
   test('in a repository, init refuses to write a secret', async () => {
     const root = fixture({ dependencies: MUI, files: { '.gitignore': '.env*\n' } });
@@ -349,11 +310,11 @@ describe('also found in review', () => {
     harness.secrets.add('sk_gs_abcdefghijklmnopqrstuvwxyz');
   });
 
-  test('--env-file and --name refuse characters that could break the files they go into', async () => {
+  test('--env and --name refuse characters that could break the files they go into', async () => {
     const root = fixture({ dependencies: MUI, lockfile: 'pnpm-lock.yaml' });
     harness = createHarness({ cwd: root });
     expect(await harness.run('init', '--json', '--dry-run')).toBe(0);
-    expect(await harness.run('init', '--json', '--dry-run', '--env-file', '.env\n*')).toBe(2);
+    expect(await harness.run('init', '--json', '--dry-run', '--env', '.env\n*')).toBe(2);
     expect(harness.json()).toMatchObject({ code: 'usage' });
     expect(await harness.run('init', '--json', '--dry-run', '--name', 'a\u001bb')).toBe(2);
     expect(harness.json()).toMatchObject({ code: 'usage' });

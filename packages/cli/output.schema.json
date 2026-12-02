@@ -521,10 +521,6 @@
               "type": "string",
               "enum": [
                 "not_run",
-                "planned",
-                "installed",
-                "not_published",
-                "failed",
                 "skipped"
               ]
             },
@@ -658,15 +654,37 @@
           "type": "string",
           "const": "signed_out"
         },
+        "token": {
+          "type": "string",
+          "enum": [
+            "environment",
+            "saved",
+            "none"
+          ]
+        },
         "revoked": {
           "type": "boolean"
+        },
+        "serverReached": {
+          "type": "boolean"
+        },
+        "savedSignIn": {
+          "type": "string",
+          "enum": [
+            "removed",
+            "kept",
+            "none"
+          ]
         }
       },
       "required": [
         "ok",
         "command",
         "status",
-        "revoked"
+        "token",
+        "revoked",
+        "serverReached",
+        "savedSignIn"
       ],
       "additionalProperties": false
     },

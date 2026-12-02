@@ -69,7 +69,10 @@ describe('logout', () => {
       ok: true,
       command: 'logout',
       status: 'signed_out',
+      token: 'saved',
       revoked: true,
+      serverReached: true,
+      savedSignIn: 'removed',
     });
     expect(existsSync(credentialsPath(harness.ctx))).toBe(false);
     // The server no longer accepts it.

@@ -85,7 +85,6 @@ describe('init on a Next.js App Router project', () => {
       // The install runs the project's code, so it is not run: its exact command is a next step.
       const command =
         manager === 'npm' ? `npm install ${info.package}` : `${manager} add ${info.package}`;
-      expect(harness.installs).toEqual([]);
       expect(output.install).toEqual({ command, status: 'not_run' });
       expect(output.nextSteps[0]).toMatchObject({ id: 'install', code: command });
       expect(harness.stdout).toBe(`${JSON.stringify(output)}\n`);
@@ -202,7 +201,7 @@ describe('init and an existing env file', () => {
     git(root, 'add', '.env');
     git(root, 'commit', '-q', '-m', 'env');
     await signedIn(root);
-    expect(await harness.run('init', '--json', '--yes', '--env-file', '.env')).toBe(7);
+    expect(await harness.run('init', '--json', '--yes', '--env', '.env')).toBe(7);
     expect(harness.json()).toMatchObject({ ok: false, code: 'env_not_ignored' });
     expect(harness.requests.filter((request) => request.path === '/api/cli/keys')).toEqual([]);
     expect(read(root, '.env')).toBe('A=1\n');
@@ -211,7 +210,7 @@ describe('init and an existing env file', () => {
   test('outside the project: refused', async () => {
     const root = fixture({ dependencies: { ...NEXT, '@mui/x-data-grid-premium': '9.18.0' } });
     harness = createHarness({ cwd: root });
-    expect(await harness.run('init', '--json', '--yes', '--env-file', '../.env')).toBe(2);
+    expect(await harness.run('init', '--json', '--yes', '--env', '../.env')).toBe(2);
     expect(harness.json()).toMatchObject({ code: 'unsafe_path' });
   });
 
@@ -243,7 +242,6 @@ describe('init asks, or requires flags', () => {
     });
     expect(output.notes.join(' ')).toContain('early access');
     expect(harness.requests).toEqual([]);
-    expect(harness.installs).toEqual([]);
     expect(existsSync(path.join(root, '.env.local'))).toBe(false);
     expect(existsSync(path.join(root, '.gitignore'))).toBe(false);
     expect(existsSync(path.join(root, 'app/api'))).toBe(false);
@@ -262,18 +260,16 @@ describe('init asks, or requires flags', () => {
     expect(existsSync(path.join(root, '.gitignore'))).toBe(false);
   });
 
-  test('no lockfile: running the package manager needs --package-manager', async () => {
+  test('no lockfile: the install command printed is npm’s, or --package-manager’s', async () => {
     const root = fixture({ dependencies: { ...NEXT, 'ag-grid-enterprise': '36.0.0' } });
     harness = createHarness({ cwd: root });
     expect(await harness.run('init', '--json', '--dry-run')).toBe(0);
+    expect(initOutput().nextSteps[0]).toMatchObject({ code: 'npm install @gridsay/ag-grid' });
     expect(initOutput().nextSteps[0]?.detail).toContain("your package manager's equivalent");
-    expect(await harness.run('init', '--json', '--dry-run', '--run-package-manager')).toBe(2);
-    expect(harness.json()).toMatchObject({ code: 'choice_required' });
-    const flags = ['--run-package-manager', '--package-manager', 'bun'];
-    expect(await harness.run('init', '--json', '--dry-run', ...flags)).toBe(0);
+    expect(await harness.run('init', '--json', '--dry-run', '--package-manager', 'bun')).toBe(0);
     expect(initOutput().install).toEqual({
       command: 'bun add @gridsay/ag-grid',
-      status: 'planned',
+      status: 'not_run',
     });
   });
 

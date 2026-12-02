@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, vi } from 'vitest';
-import { type Context, type RunResult, runCommand } from '../context';
+import { type Context, runCommand } from '../context';
 import { main } from '../main';
 import { type Output, outputSchema } from '../output-schema';
 import { createFakeCliAuth, type FakeCliAuthOptions } from './fake-cli-auth';
@@ -30,7 +30,6 @@ export function createHarness(options: { cwd?: string; fake?: FakeCliAuthOptions
   const secrets = new Set<string>();
   const printed: string[] = [];
   const requests: { method: string; path: string }[] = [];
-  const installs: string[][] = [];
   const sleeps: number[] = [];
   let userCode = '';
   let stdout = '';
@@ -44,12 +43,6 @@ export function createHarness(options: { cwd?: string; fake?: FakeCliAuthOptions
       _path: string,
       _signal: AbortSignal | null,
     ): Response | Promise<Response> | undefined => undefined,
-    /** What a package install answers; it runs when the tool runs the package manager. */
-    install: (): RunResult => ({
-      code: 1,
-      stdout: '',
-      stderr: 'ERR_PNPM_FETCH_404  GET https://registry.npmjs.org/@gridsay%2fcli: Not Found - 404',
-    }),
     /** Makes every git command fail as if git were not installed. */
     gitMissing: false,
     answers: [] as string[],
@@ -62,7 +55,12 @@ export function createHarness(options: { cwd?: string; fake?: FakeCliAuthOptions
   };
 
   const ctx: Context = {
-    env: { GRIDSAY_API_URL: SITE, XDG_CONFIG_HOME: path.join(home, 'config') },
+    env: {
+      GRIDSAY_API_URL: SITE,
+      XDG_CONFIG_HOME: path.join(home, 'config'),
+      PATH: process.env.PATH,
+      HOME: home,
+    },
     cwd: options.cwd ?? realpathSync(mkdtempSync(path.join(tmpdir(), 'gridsay-cwd-'))),
     platform: process.platform,
     homedir: home,
@@ -111,12 +109,11 @@ export function createHarness(options: { cwd?: string; fake?: FakeCliAuthOptions
     },
     async run(command, args, runOptions) {
       // The developer's global excludes file would change what git ignores here.
-      if (command === 'git' && state.gitMissing)
-        return { code: null, stdout: '', stderr: 'spawn git ENOENT' };
-      if (command === 'git')
+      const isGit = path.basename(command).replace(/\.exe$/, '') === 'git';
+      if (isGit && state.gitMissing) return { code: null, stdout: '', stderr: 'spawn git ENOENT' };
+      if (isGit)
         return runCommand(command, ['-c', 'core.excludesFile=/dev/null', ...args], runOptions);
-      installs.push([command, ...args]);
-      return state.install();
+      throw new Error(`The tool ran ${command}: it runs git and the browser opener only.`);
     },
     async ask(question) {
       printed.push(question);
@@ -143,7 +140,6 @@ export function createHarness(options: { cwd?: string; fake?: FakeCliAuthOptions
     state,
     home,
     requests,
-    installs,
     sleeps,
     secrets,
     get userCode() {

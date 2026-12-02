@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import { createInterface } from 'node:readline/promises';
+import { opener, programEnv, untrustedRoots } from './programs';
 
 export type RunResult = { code: number | null; stdout: string; stderr: string };
 
@@ -31,12 +32,10 @@ export type Context = {
   openUrl: (url: string) => void;
 };
 
-/** The environment a child process gets: the tool's own, without any GRIDSAY_* variable. */
-export function childEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^gridsay_/i.test(name)));
-}
-
-/** Runs a command; its output is returned for the tool to inspect, never to print. */
+/**
+ * Runs a program by its full path (see findProgram), with no shell and an allow-listed
+ * environment. Its output is returned for the tool to inspect, never to print.
+ */
 export function runCommand(
   command: string,
   args: readonly string[],
@@ -49,9 +48,8 @@ export function runCommand(
       cwd: options.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: options.timeoutMs,
-      env: childEnv(),
-      // npm, pnpm and yarn are .cmd shims on Windows.
-      shell: process.platform === 'win32',
+      env: programEnv(process.env, process.platform),
+      shell: false,
     });
     child.stdout.on('data', (chunk) => {
       stdout += chunk;
@@ -64,17 +62,23 @@ export function runCommand(
   });
 }
 
-/** The command that opens a link in the browser, without a shell that could read it as code. */
-export function opener(platform: NodeJS.Platform, url: string): [string, string[]] {
-  if (platform === 'darwin') return ['open', [url]];
-  if (platform === 'win32') return ['rundll32', ['url.dll,FileProtocolHandler', url]];
-  return ['xdg-open', [url]];
-}
-
 function openUrl(url: string) {
-  const [command, args] = opener(process.platform, url);
+  const command = opener(process.platform, url, process.env, untrustedRoots(process.cwd()));
+  if (!command) return;
   try {
-    const child = spawn(command, args, { stdio: 'ignore', detached: true, env: childEnv() });
+    // Started from outside the project, so nothing there is looked up or loaded.
+    const child = spawn(command[0], command[1], {
+      cwd: os.tmpdir(),
+      stdio: 'ignore',
+      detached: true,
+      shell: false,
+      env: programEnv(process.env, process.platform, [
+        'DISPLAY',
+        'WAYLAND_DISPLAY',
+        'XDG_RUNTIME_DIR',
+        'DBUS_SESSION_BUS_ADDRESS',
+      ]),
+    });
     child.on('error', () => {});
     child.unref();
   } catch {

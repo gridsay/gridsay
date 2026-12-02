@@ -5,13 +5,13 @@ import {
   cliLogoutSchema,
   cliSessionSchema,
   cliSetupSchema,
+  cliTokenSchema,
 } from '../contract/cli-auth';
 import type { CredentialStore } from '../credentials';
 import { CliError } from '../errors';
-import { externalText } from '../external';
+import { checkedId, checkedStart, externalText, KEY_START } from '../external';
 import type { Printer } from '../output';
 import {
-  currentSession,
   deviceName,
   formatTime,
   requireSession,
@@ -84,6 +84,7 @@ export async function login(
   }
   showSignIn(ctx, printer, pending, !flags.noOpen && !flags.continue);
   const session = await waitForApproval(ctx, api, printer, store, pending, timeout);
+  const organizationId = checkedId(session.organization.id, api.host);
   printer.say(`Signed in until ${formatTime(session.expiresAt)}.`);
   printer.sayExternal(`Organization (from ${api.host})`, session.organization.name);
   printer.sayExternal(`Account (from ${api.host})`, session.user.email);
@@ -91,7 +92,7 @@ export async function login(
     ok: true,
     command: 'login',
     status: 'approved',
-    organization: { id: externalText(session.organization.id, 64) },
+    organization: { id: organizationId },
     expiresAt: session.expiresAt,
     external: {
       organizationName: externalText(session.organization.name),
@@ -105,14 +106,18 @@ export async function whoami({ ctx, printer, api, store }: Tools) {
   const me = await withSession(store, session, (token) =>
     api.call({ method: 'GET', path: '/api/cli/me', token }, cliSessionSchema),
   );
+  const ids = {
+    user: checkedId(me.user.id, api.host),
+    organization: checkedId(me.organization.id, api.host),
+  };
   printer.say(`Signed in until ${formatTime(me.expiresAt)}, to ${me.scopes.join(', ')}.`);
   printer.sayExternal(`Organization (from ${api.host})`, me.organization.name);
   printer.sayExternal(`Account (from ${api.host})`, me.user.email);
   printer.result({
     ok: true,
     command: 'whoami',
-    user: { id: externalText(me.user.id, 64) },
-    organization: { id: externalText(me.organization.id, 64) },
+    user: { id: ids.user },
+    organization: { id: ids.organization },
     scopes: me.scopes,
     expiresAt: me.expiresAt,
     external: {
@@ -130,8 +135,8 @@ export async function keys({ ctx, printer, api, store }: Tools) {
   );
   const shown = list.keys.map(({ name, ...key }) => ({
     ...key,
-    id: externalText(key.id, 64),
-    start: key.start === null ? null : externalText(key.start, 16),
+    id: checkedId(key.id, api.host),
+    start: checkedStart(key.start, api.host, KEY_START),
     external: { name: externalText(name) },
   }));
   if (shown.length === 0) printer.say('This organization has no API keys yet.');
@@ -203,28 +208,63 @@ export async function verify(
   }
 }
 
+const UNREACHABLE = new Set(['network', 'api_unavailable', 'timeout', 'rate_limited']);
+
 export async function logout({ ctx, printer, api, store }: Tools) {
-  const session = await currentSession(ctx, printer, store).catch((error: unknown) => {
-    // An expired sign-in is already forgotten by currentSession; nothing is left to revoke.
-    if (error instanceof CliError && error.code === 'not_signed_in') return null;
-    throw error;
-  });
+  // With GRIDSAY_CLI_TOKEN set, that is the sign-in to revoke; the saved one is left alone.
+  const fromEnv = ctx.env.GRIDSAY_CLI_TOKEN?.trim();
+  const { session: saved } = await store.read();
+  if (fromEnv) printer.protect(fromEnv);
+  if (saved) printer.protect(saved.token);
+  const token = fromEnv ? 'environment' : saved ? 'saved' : 'none';
+  if (fromEnv && !cliTokenSchema.safeParse(fromEnv).success)
+    throw new CliError(
+      'usage',
+      'GRIDSAY_CLI_TOKEN is not a Gridsay sign-in token, so there is nothing to revoke. Unset it.',
+    );
+  const value = fromEnv || (saved && Date.parse(saved.expiresAt) > ctx.now() ? saved.token : null);
   let revoked = false;
-  if (session) {
+  let serverReached = true;
+  if (value) {
     try {
       await api.call(
-        { method: 'POST', path: '/api/cli/logout', token: session.token, body: {} },
+        { method: 'POST', path: '/api/cli/logout', token: value, body: {} },
         cliLogoutSchema,
       );
       revoked = true;
     } catch (error) {
-      // Already expired or revoked: forgetting it is all that is left.
-      if (!(error instanceof CliError && error.code === 'unauthorized')) throw error;
+      if (!(error instanceof CliError)) throw error;
+      // Already expired or revoked: nothing is left to revoke.
+      if (UNREACHABLE.has(error.code)) serverReached = false;
+      else if (error.code !== 'unauthorized') throw error;
     }
   }
-  await store.clearSession();
-  await store.clearPending();
-  printer.say(session ? 'Signed out.' : 'You were not signed in.');
-  if (session?.fromEnv) printer.say('Unset GRIDSAY_CLI_TOKEN too: it no longer works.');
-  printer.result({ ok: true, command: 'logout', status: 'signed_out', revoked });
+  const savedSignIn = !saved ? 'none' : fromEnv ? 'kept' : 'removed';
+  if (savedSignIn === 'removed') {
+    await store.clearSession();
+    await store.clearPending();
+  }
+
+  if (token === 'none') printer.say('You were not signed in.');
+  else if (revoked) printer.say('Signed out: the sign-in was revoked.');
+  else if (!serverReached)
+    printer.say(
+      `Signed out here, but ${api.host} could not be reached, so it did not confirm the sign-in was revoked. It stops working by itself within the hour, or revoke it at ${api.site}/app/keys under "Command-line sign-ins".`,
+    );
+  else printer.say('Signed out: that sign-in had already ended or been revoked.');
+  if (savedSignIn === 'removed') printer.say('Removed the saved sign-in.');
+  if (fromEnv) printer.say('Unset GRIDSAY_CLI_TOKEN.');
+  if (savedSignIn === 'kept')
+    printer.say(
+      'The saved sign-in was left as it is: run `gridsay logout` without GRIDSAY_CLI_TOKEN set to revoke it too.',
+    );
+  printer.result({
+    ok: true,
+    command: 'logout',
+    status: 'signed_out',
+    token,
+    revoked,
+    serverReached,
+    savedSignIn,
+  });
 }

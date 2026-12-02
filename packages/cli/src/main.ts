@@ -13,12 +13,11 @@ Usage: gridsay <command> [flags]
 
   init      Set up this project: sign in if needed, create a secret key, write it to
             .env.local, add the server route, then print what is left: the install
-            command and the change to make in your grid component.
-              --table mui-x|tanstack-table|ag-grid   --package-manager npm|pnpm|yarn|bun
-              --env-file <file>   --name <key name>   --tier fast|standard|max|auto
+            command (never run by the tool) and the change to make in your grid component.
+              --table mui-x|tanstack-table|ag-grid   --env <file> (default .env.local)
+              --package-manager npm|pnpm|yarn|bun (only picks the install command printed)
+              --name <key name>   --tier fast|standard|max|auto
               --force (replace the variables if set)   --dry-run   --yes   --no-open
-              --run-package-manager (also install the table's package; this runs the
-                project's own code, so init does not do it unless asked)
   verify    Wait for the first answered question.   --timeout <s> (120)   --since <ISO time>
   login     Sign in through your browser.   --no-wait   --continue   --timeout <s> (600)
             --device-name <name>   --no-open
@@ -30,9 +29,19 @@ Flags for every command:
   --json    Print exactly one JSON object on stdout (schema: @gridsay/cli/output.schema.json).
   --debug   Show stack traces on unexpected errors.
 
-The secret key is never printed. Exit codes: 0 done, 1 unexpected, 2 usage, 3 not signed in,
-4 denied, 5 sign-in expired or invalid, 6 forbidden, 7 env file not ignored by git,
-8 network or API unavailable, 10 still waiting at --timeout.`;
+The secret key is never printed, and the tool never runs your package manager.
+
+Exit codes:
+  0 done
+  1 unexpected
+  2 usage or a path outside the project
+  3 not signed in, or the sign-in ended
+  4 sign-in denied
+  5 sign-in expired or invalid
+  6 forbidden
+  7 env file not ignored by git, or git unavailable
+  8 network, API unavailable, or an answer the tool refuses
+  10 still waiting at --timeout`;
 
 const GLOBAL = {
   json: { type: 'boolean' },
@@ -56,11 +65,10 @@ const COMMANDS = {
     'package-manager': { type: 'string' },
     name: { type: 'string' },
     tier: { type: 'string' },
-    'env-file': { type: 'string' },
+    env: { type: 'string' },
     force: { type: 'boolean' },
     'dry-run': { type: 'boolean' },
     yes: { type: 'boolean', short: 'y' },
-    'run-package-manager': { type: 'boolean' },
     'no-open': { type: 'boolean' },
   },
   verify: {
@@ -142,11 +150,10 @@ export async function main(argv: readonly string[], ctx: Context): Promise<numbe
           packageManager: text('package-manager'),
           name: text('name'),
           tier: text('tier'),
-          envFile: text('env-file'),
+          envFile: text('env'),
           force: flag('force'),
           dryRun: flag('dry-run'),
           yes: flag('yes'),
-          runPackageManager: flag('run-package-manager'),
           noOpen: flag('no-open'),
         });
         break;

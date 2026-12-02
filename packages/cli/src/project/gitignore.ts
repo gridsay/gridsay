@@ -1,8 +1,9 @@
-import { existsSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import type { Context } from '../context';
 import { CliError } from '../errors';
+import { enclosingRoots, repositoryRoot } from '../paths';
+import { findProgram } from '../programs';
 import { appendToFile, destination } from '../safe-fs';
 
 export type IgnoreStatus =
@@ -13,15 +14,20 @@ export type IgnoreStatus =
   /** In a git repository, but git could not be run or failed: nothing is known. */
   | { kind: 'failed'; ignored: false; tracked: false };
 
-// fsmonitor would run a program the repository's config names.
-const git = (ctx: Context, root: string, args: string[]) =>
-  ctx.run('git', ['-c', 'core.fsmonitor=false', ...args], { cwd: root, timeoutMs: 15_000 });
-
-function inGitRepository(root: string): boolean {
-  for (let directory = root; ; directory = path.dirname(directory)) {
-    if (existsSync(path.join(directory, '.git'))) return true;
-    if (path.dirname(directory) === directory) return false;
-  }
+/**
+ * Runs git found outside the project and its repository. A bare repository is used only when
+ * named, so a committed bare layout in the project cannot answer, and fsmonitor, which would run
+ * a program the repository's config names, is off.
+ */
+function gitRunner(ctx: Context, root: string) {
+  const program = findProgram('git', ctx.env, ctx.platform, [root, ...enclosingRoots(root)]);
+  if (!program) return null;
+  return (args: string[]) =>
+    ctx.run(
+      program,
+      ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', ...args],
+      { cwd: root, timeoutMs: 15_000 },
+    );
 }
 
 /** A small reading of .gitignore for projects outside git: plain names and `*` globs. */
@@ -31,7 +37,9 @@ function ignoredByFile(text: string, file: string): boolean {
     const line = raw.trim();
     if (line === '' || line.startsWith('#')) continue;
     const negated = line.startsWith('!');
-    const pattern = (negated ? line.slice(1) : line).replace(/^\//, '').replace(/\/$/, '');
+    // A rule ending in a slash matches folders only, never a file.
+    if (line.endsWith('/')) continue;
+    const pattern = (negated ? line.slice(1) : line).replace(/^\//, '');
     const regex = new RegExp(
       `^${pattern
         .replace(/[.+^${}()|[\]\\]/g, '\\$&')
@@ -51,32 +59,44 @@ export async function ignoreStatus(
   root: string,
   file: string,
 ): Promise<IgnoreStatus> {
-  if (!inGitRepository(root)) {
+  const repository = repositoryRoot(root);
+  if (!repository) {
     const gitignore = destination(root, '.gitignore');
     const text = gitignore.exists ? await readFile(gitignore.real, 'utf8') : '';
     return { kind: 'none', ignored: ignoredByFile(text, file), tracked: false };
   }
   const failed = { kind: 'failed', ignored: false, tracked: false } as const;
-  const inside = await git(ctx, root, ['rev-parse', '--is-inside-work-tree']);
-  if (inside.code !== 0 || inside.stdout.trim() !== 'true') return failed;
-  const tracked = await git(ctx, root, ['ls-files', '--error-unmatch', '--', file]);
-  const check = await git(ctx, root, ['check-ignore', '-q', '--', file]);
+  const git = gitRunner(ctx, root);
+  if (!git) return failed;
+  // git must be answering for the repository the tool found, and no other.
+  const top = await git(['rev-parse', '--show-toplevel']);
+  if (top.code !== 0 || !sameFolder(top.stdout.trim(), repository)) return failed;
+  const tracked = await git(['ls-files', '--error-unmatch', '--', file]);
+  const check = await git(['check-ignore', '-q', '--', file]);
   if ((tracked.code !== 0 && tracked.code !== 1) || (check.code !== 0 && check.code !== 1))
     return failed;
   return { kind: 'git', ignored: check.code === 0, tracked: tracked.code === 0 };
 }
 
+function sameFolder(reported: string, expected: string): boolean {
+  try {
+    return realpathSync(reported) === expected;
+  } catch {
+    return false;
+  }
+}
+
 export function refuseGitFailed(file: string): CliError {
   return new CliError(
     'git_unavailable',
-    `This project is in a git repository, but git could not be run, so init cannot check that ${file} stays out of commits. Install or repair git, then run init again.`,
+    `This project is in a git repository, but git could not be run from outside the project, or answered for another repository, so init cannot check that ${file} stays out of commits. Install git, check the repository, then run init again.`,
   );
 }
 
 export function refuseTracked(file: string): CliError {
   return new CliError(
     'env_not_ignored',
-    `${file} is committed to git, so a secret written there would be too. Pass --env-file .env.local, or untrack it with \`git rm --cached ${file}\` and add it to .gitignore.`,
+    `${file} is committed to git, so a secret written there would be too. Pass --env .env.local, or untrack it with \`git rm --cached ${file}\` and add it to .gitignore.`,
   );
 }
 

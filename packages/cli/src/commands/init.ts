@@ -10,7 +10,7 @@ import {
   keyTierSchema,
 } from '../contract/shared';
 import { CliError } from '../errors';
-import { externalText } from '../external';
+import { CREATED_KEY_START, checkedId, checkedStart } from '../external';
 import type { Printer } from '../output';
 import type { InitOutput, NextStep } from '../output-schema';
 import {
@@ -44,8 +44,6 @@ export type InitFlags = {
   force: boolean;
   dryRun: boolean;
   yes: boolean;
-  /** Run the project's package manager, which runs the project's own code. */
-  runPackageManager: boolean;
   noOpen: boolean;
 };
 
@@ -114,16 +112,12 @@ function describePlan(
     variables: Record<'GRIDSAY_URL' | 'GRIDSAY_SECRET_KEY', Action>;
     keyName: string;
     files: { path: string; action: FileAction }[];
-    install: { command: string; run: boolean } | null;
+    install: string | null;
   },
 ): string[] {
   const lines = [
     `Setting up ${table.name} in this ${project.framework.name} project (${project.typescript ? 'TypeScript' : 'JavaScript'}). init will:`,
   ];
-  if (plan.install?.run)
-    lines.push(
-      `- run ${plan.install.command}, which runs this project's own code (package manager hooks and scripts), before anything else`,
-    );
   if (plan.gitignoreLine) lines.push(`- add ${plan.gitignoreLine} to .gitignore`);
   const key = plan.variables.GRIDSAY_SECRET_KEY;
   if (key !== 'keep')
@@ -144,18 +138,12 @@ function describePlan(
         ? `- create ${file.path}`
         : `- leave ${file.path} as it is${file.action === 'keep' ? ' (it differs; delete it to get the new one)' : ''}`,
     );
-  if (plan.install && !plan.install.run)
+  if (plan.install)
     lines.push(
-      `It does not run ${plan.install.command}: that runs this project's own code, so it is yours to run (or pass --run-package-manager).`,
+      `It does not run ${plan.install}: a package manager runs the project's own code, so that is yours to run.`,
     );
   lines.push('It does not change your components: it prints that change at the end.');
   return lines;
-}
-
-function notPublished(output: string) {
-  return /E404|ERR_PNPM_FETCH_404|404 Not Found|not found|No matching version|doesn't exist/i.test(
-    output,
-  );
 }
 
 /** The gateway origin from the server, checked before it goes into the env file. */
@@ -221,16 +209,8 @@ export async function init(tools: Tools, rawFlags: InitFlags) {
     ];
   if (table.note) notes.push(table.note);
   const alreadyInstalled = existsSync(path.join(root, 'node_modules', table.package));
-  const runInstall = rawFlags.runPackageManager && !alreadyInstalled;
-  const manager = runInstall
-    ? await choose(tools, {
-        flag: '--package-manager',
-        given: flags.manager ?? project.packageManager ?? undefined,
-        found: project.packageManagerCandidates,
-        all: PACKAGE_MANAGERS,
-        what: 'package manager',
-      })
-    : (flags.manager ?? project.packageManager);
+  // --package-manager only decides the install command that is printed.
+  const manager = flags.manager ?? project.packageManager;
 
   // Plan: everything below is read only until the plan is confirmed.
   const envFile = resolveEnvFile(root, rawFlags.envFile);
@@ -286,7 +266,7 @@ export async function init(tools: Tools, rawFlags: InitFlags) {
     variables,
     keyName,
     files,
-    install: installText ? { command: installText, run: runInstall } : null,
+    install: installText,
   });
   for (const line of plan) printer.say(line);
   printer.say();
@@ -307,23 +287,22 @@ export async function init(tools: Tools, rawFlags: InitFlags) {
     files: files.map((file) => ({ path: file.path, action: file.action })),
     install: alreadyInstalled
       ? { command: null, status: 'skipped', message: `${table.package} is already installed.` }
-      : { command: installText, status: runInstall ? 'planned' : 'not_run' },
+      : { command: installText, status: 'not_run' },
     nextSteps: [],
     notes,
   };
-  const steps = (envWritten: boolean, installed: boolean) =>
+  const steps = (envWritten: boolean) =>
     nextSteps({
       table,
       typescript: project.typescript,
       authorizeFile,
       envFile: envFile.relative,
       envWritten,
-      install:
-        installText && !installed ? { command: installText, managerKnown: manager !== null } : null,
+      install: installText ? { command: installText, managerKnown: manager !== null } : null,
     });
 
   if (rawFlags.dryRun) {
-    result.nextSteps = steps(false, false);
+    result.nextSteps = steps(false);
     printSteps(printer, 'Then, after init:', result.nextSteps, notes);
     printer.say();
     printer.say('Dry run: nothing was changed.');
@@ -343,37 +322,7 @@ export async function init(tools: Tools, rawFlags: InitFlags) {
     }
   }
 
-  // Apply. The package manager runs the project's code, so it runs first, before this command
-  // has signed in, created a key or written one.
-  let installed = false;
-  if (runInstall && installText && manager) {
-    const [command = '', ...args] = installCommand(manager, table.package);
-    printer.say(`Running ${installText}…`);
-    const outcome = await ctx.run(command, args, { cwd: root, timeoutMs: 300_000 });
-    // Its output is never printed: it can hold anything, secrets included.
-    if (outcome.code === 0) {
-      installed = true;
-      result.changed = true;
-      result.install = { command: installText, status: 'installed' };
-      printer.say(`Installed ${table.package}.`);
-    } else if (notPublished(`${outcome.stdout}\n${outcome.stderr}`)) {
-      result.install = {
-        command: installText,
-        status: 'not_published',
-        message: `${table.package} is not on npm yet. init carries on; install it when it is published.`,
-      };
-      printer.say(result.install.message ?? '');
-    } else {
-      result.install = {
-        command: installText,
-        status: 'failed',
-        message: `${installText} exited with status ${outcome.code ?? 'unknown'}. init carries on; run it yourself to see why.`,
-      };
-      printer.say(result.install.message ?? '');
-    }
-  }
-
-  // Sign in before writing, so a sign-in that fails leaves the project untouched.
+  // Apply. Sign in before writing, so a sign-in that fails leaves the project untouched.
   const session = writesEnv ? await ensureSession(tools, rawFlags.noOpen) : null;
   if (gitignoreLine) {
     await addToGitignore(ctx, root, envFile.relative, gitignoreLine);
@@ -409,9 +358,9 @@ export async function init(tools: Tools, rawFlags: InitFlags) {
           `${api.host} sent a key that does not look like one, so it was not written. Delete the key "${keyName}" at ${api.site}/app/keys.`,
         );
       result.key = {
-        id: externalText(created.id, 64),
+        id: checkedId(created.id, api.host),
         name: keyName,
-        start: created.start === null ? null : externalText(created.start, 16),
+        start: checkedStart(created.start, api.host, CREATED_KEY_START),
       };
     }
     try {
@@ -462,7 +411,7 @@ export async function init(tools: Tools, rawFlags: InitFlags) {
     }
   }
 
-  result.nextSteps = steps(writesEnv, installed);
+  result.nextSteps = steps(writesEnv);
   printer.say();
   printSteps(printer, 'What is left:', result.nextSteps, notes);
   printer.result(result);

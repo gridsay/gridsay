@@ -115,13 +115,13 @@ export const initOutputSchema = z.object({
   /** The server route's files, relative to the project. */
   files: z.array(z.object({ path: z.string(), action: fileAction })),
   /**
-   * The table's package. init runs the project's package manager only with
-   * `--run-package-manager`, because that runs the project's own code (hooks, scripts, registry
-   * settings): `not_run` is the default, and the command is then the first of `nextSteps`.
+   * The table's package. The tool never runs a package manager, which would run the project's
+   * own code: `command` is the exact install command, also the first of `nextSteps`. `skipped`:
+   * the package is already installed.
    */
   install: z.object({
     command: z.string().nullable(),
-    status: z.enum(['not_run', 'planned', 'installed', 'not_published', 'failed', 'skipped']),
+    status: z.enum(['not_run', 'skipped']),
     message: z.string().optional(),
   }),
   /** What remains for the developer or their agent, in order. */
@@ -141,8 +141,14 @@ export const logoutOutputSchema = z.object({
   ok: z.literal(true),
   command: z.literal('logout'),
   status: z.literal('signed_out'),
-  /** False when there was no sign-in to revoke. */
+  /** The sign-in logout acted on: GRIDSAY_CLI_TOKEN, the saved one, or none. */
+  token: z.enum(['environment', 'saved', 'none']),
+  /** The server confirmed it revoked that sign-in. */
   revoked: z.boolean(),
+  /** False when the server could not be reached: the sign-in then lasts until it expires. */
+  serverReached: z.boolean(),
+  /** What happened to the saved sign-in: `kept` when logout used GRIDSAY_CLI_TOKEN. */
+  savedSignIn: z.enum(['removed', 'kept', 'none']),
 });
 
 export const errorOutputSchema = z.object({

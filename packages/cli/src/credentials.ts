@@ -1,11 +1,11 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { Context } from './context';
 import { cliAuthorizationSchema, cliTokenSchema } from './contract/cli-auth';
 import { CliError } from './errors';
-import { isInside } from './paths';
+import { enclosingRoots, isInside } from './paths';
 import { realPathOf, writePrivateFile } from './safe-fs';
 
 // The sign-in token, kept between commands in one file only the user can read, outside every
@@ -40,24 +40,6 @@ export function credentialsPath(ctx: Context): string {
   }
   const base = ctx.env.XDG_CONFIG_HOME || path.join(ctx.homedir, '.config');
   return path.join(base, 'gridsay', 'credentials.json');
-}
-
-/** The project and the git repository the command runs in, by real path. */
-function enclosingRoots(cwd: string): string[] {
-  const roots = new Set<string>();
-  let project = false;
-  let repository = false;
-  for (let directory = realpathSync(cwd); ; directory = path.dirname(directory)) {
-    if (!project && existsSync(path.join(directory, 'package.json'))) {
-      project = true;
-      roots.add(directory);
-    }
-    if (!repository && existsSync(path.join(directory, '.git'))) {
-      repository = true;
-      roots.add(directory);
-    }
-    if (path.dirname(directory) === directory) return [...roots];
-  }
 }
 
 export function createCredentialStore(ctx: Context, site: string) {

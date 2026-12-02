@@ -20,7 +20,7 @@ export function resolveEnvFile(root: string, requested: string | undefined): Des
   if (!/^[\w./@+-]+$/.test(relative))
     throw new CliError(
       'usage',
-      '--env-file takes a path inside the project of letters, digits and . _ - / @ + only.',
+      '--env takes a path inside the project of letters, digits and . _ - / @ + only.',
     );
   return destination(root, relative);
 }

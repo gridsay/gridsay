@@ -108,23 +108,45 @@ export async function startSignIn(
     cliAuthorizationSchema,
   );
   printer.protect(started.deviceCode);
-  // The link a person is sent to must be on the site the tool trusts.
-  if (
-    new URL(started.verificationUri).origin !== api.site ||
-    new URL(started.verificationUriComplete).origin !== api.site
-  )
-    throw new CliError(
-      'invalid_response',
-      `${api.host} sent a sign-in link to another site. Nothing was approved; do not open it.`,
-    );
-  // Printed and opened as the URL parser writes them: no spaces, quotes or control characters.
-  const pending = {
-    ...started,
-    verificationUri: new URL(started.verificationUri).href,
-    verificationUriComplete: new URL(started.verificationUriComplete).href,
-  };
+  const pending = checkedLinks(api, started);
   await store.savePending(pending);
   return pending;
+}
+
+/** The longest sign-in link the tool prints or opens. */
+const MAX_LINK = 200;
+
+/**
+ * The links a person is sent to, as the contract gives them: on the site the tool talks to,
+ * exactly `/app/cli`, and the same with only `?code=<the user code>`. Anything else is refused.
+ */
+function checkedLinks(api: Api, started: PendingSignIn): PendingSignIn {
+  const page = new URL('/app/cli', api.site).href;
+  const refuse = () =>
+    new CliError(
+      'invalid_response',
+      `${api.host} sent a sign-in link that is not its sign-in page. Nothing was approved; do not open it.`,
+    );
+  if (
+    started.verificationUri.length > MAX_LINK ||
+    started.verificationUriComplete.length > MAX_LINK
+  )
+    throw refuse();
+  const uri = new URL(started.verificationUri);
+  const complete = new URL(started.verificationUriComplete);
+  const parameters = [...complete.searchParams.keys()];
+  if (
+    uri.href !== page ||
+    `${complete.origin}${complete.pathname}` !== page ||
+    complete.hash !== '' ||
+    parameters.length !== 1 ||
+    parameters[0] !== 'code' ||
+    complete.searchParams.get('code') !== started.userCode
+  )
+    throw refuse();
+  const link = new URL(page);
+  link.searchParams.set('code', started.userCode);
+  return { ...started, verificationUri: page, verificationUriComplete: link.href };
 }
 
 export function showSignIn(ctx: Context, printer: Printer, pending: PendingSignIn, open: boolean) {
