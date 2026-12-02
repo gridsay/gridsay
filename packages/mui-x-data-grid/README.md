@@ -106,8 +106,9 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - **Answers are checked before the grid touches them.** A malformed answer leaves the grid as it
   was. End users see short messages instead of browser errors
   (see Errors). Messages from the server are shown as they are.
-- **Top N works.** Asking for more rows than exist, or for rows spread over several pages, selects
-  the rows that exist. With a data source, selection waits for the new rows.
+- **Top N selects rows that exist.** Asking for more rows than exist, or for rows spread over
+  several pages, selects the rows that exist. With a data source, selection waits for the grid to
+  announce the new rows, and selects nothing if it does not within 15 seconds.
 - **Sorting a grouped column reorders the groups.** The sort is moved to the grouping column the
   grid generates (single or multiple grouping-column mode); other sorts are kept.
 - **Leaving pivot mode** no longer brings back the grouping and aggregation from before the pivot.
@@ -195,12 +196,15 @@ exactly.
 - **A minor** for what only adds: a new optional field on `GridsayError` or on an answer, a new
   option, a new error code.
 
-Where the promise ends: the helper is tested with `@mui/x-data-grid-premium` 9.18.0. A later grid
-release that changes its own `onPrompt` contract or the properties the helper reads is outside this
-guarantee until a helper release names it as tested. The helper notices only the failures named
-above, and warns; a change that makes nothing fail is not noticed. Its own types
-(`PromptResolver`, what `apiRef` accepts) are declared in this package and do not change with the
-grid.
+**What this package promises.** It is tested with `@mui/x-data-grid-premium` 9.18.0. With that
+version, and callbacks of yours that do not throw, an answer the panel shows as applied is what the
+grid shows. An error thrown by the grid or by your own callbacks is reported in the console and the
+step is skipped. On other grid versions the behaviour is best effort and failures are reported the
+same way; a change that makes nothing fail is not noticed.
+
+Its own types (`PromptResolver`, what `apiRef` accepts) are declared in this package and do not
+change with the grid; they accept what 9.18.0's types do, with `strict` and with
+`exactOptionalPropertyTypes`.
 
 To check this package's types against a release of the grid by hand, build it and run
 `node packages/mui-x-data-grid/compat/check.mjs 9.18.0` (or `9` for the newest 9.x). It is not in

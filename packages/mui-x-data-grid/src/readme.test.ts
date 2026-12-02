@@ -165,7 +165,7 @@ describe('what the README must say', () => {
       expect(text).toContain(sentence);
     }
     expect(text).toContain(
-      'Where the promise ends: the helper is tested with `@mui/x-data-grid-premium` 9.18.0. A later grid release that changes its own `onPrompt` contract or the properties the helper reads is outside this guarantee until a helper release names it as tested',
+      '**What this package promises.** It is tested with `@mui/x-data-grid-premium` 9.18.0. With that version, and callbacks of yours that do not throw, an answer the panel shows as applied is what the grid shows. An error thrown by the grid or by your own callbacks is reported in the console and the step is skipped. On other grid versions the behaviour is best effort and failures are reported the same way; a change that makes nothing fail is not noticed.',
     );
     expect(text).not.toMatch(/messages may change|may change before 1\.0|follows the `@mui/);
   });
