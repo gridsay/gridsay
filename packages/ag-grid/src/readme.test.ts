@@ -479,7 +479,9 @@ describe.each(Object.entries(packages))('%s README and its codes', (_, { text, e
     expect(codes.length).toBeGreaterThanOrEqual(5);
     for (const [key, code] of codes) {
       expect(text, key).toContain(`\`${code}\``);
-      const sentenceKey = key.replace(/_CODE$/, '');
+      // "Not signed in" is one code, shared with the gateway, beside the SIGN_IN sentence.
+      const sentenceKey =
+        key === 'UNAUTHENTICATED_USER_CODE' ? 'SIGN_IN' : key.replace(/_CODE$/, '');
       const sentence = exports[sentenceKey];
       if (typeof sentence === 'string') {
         expect(text, sentenceKey).toContain(`\`${sentenceKey}\``);
@@ -494,6 +496,11 @@ describe.each(Object.entries(packages))('%s README and its codes', (_, { text, e
     );
     const known = new Set([...codes.map(([, code]) => code), ...GATEWAY_CODES]);
     for (const code of named) expect(known, code).toContain(code);
+  });
+
+  test('says a 401 is unauthenticated_user, and that not_json is not', () => {
+    expect(text).toMatch(/401[^\n]*`unauthenticated_user`/);
+    expect(text).toMatch(/`not_json`[^\n]*401[^\n]*`unauthenticated_user` instead/);
   });
 
   test('says to compare codes, never messages', () => {
@@ -521,11 +528,42 @@ describe('what the AG Grid README says each local code means', () => {
     return { error: error as GridsayError, upstream };
   };
 
-  test('sign_in, unexpected_error, connection_failed, not_json, invalid_answer', async () => {
+  test('unauthenticated_user, unexpected_error, connection_failed, not_json, invalid_answer', async () => {
     const thrown = new Error('mine');
     const signIn = await failure(() => ({ getToken: () => '' }));
-    expect(signIn.error).toMatchObject({ code: 'sign_in', message: core.SIGN_IN });
+    expect(signIn.error).toMatchObject({ code: 'unauthenticated_user', message: core.SIGN_IN });
+    expect(core.UNAUTHENTICATED_USER_CODE).toBe('unauthenticated_user');
     expect(signIn.upstream).not.toHaveBeenCalled();
+
+    // A 401 that names no code is the same failure, whatever the body; one that names a code keeps it.
+    for (const bare of [
+      () => Response.json({ ok: false }, { status: 401 }),
+      () => new Response('Unauthorized', { status: 401 }),
+    ]) {
+      const refused = await failure(
+        () => ({}),
+        async () => bare(),
+      );
+      expect(refused.error).toMatchObject({
+        code: 'unauthenticated_user',
+        status: 401,
+        message: core.SIGN_IN,
+      });
+    }
+    const said = await failure(
+      () => ({}),
+      async () => Response.json({ ok: false, message: 'Log in first.' }, { status: 401 }),
+    );
+    expect(said.error).toMatchObject({ code: 'unauthenticated_user', message: 'Log in first.' });
+    const named = await failure(
+      () => ({}),
+      async () =>
+        Response.json({ ok: false, message: 'No.', code: 'invalid_api_key' }, { status: 401 }),
+    );
+    expect(named.error).toMatchObject({ code: 'invalid_api_key', status: 401 });
+    expect(squash(readme)).toContain(
+      'A 401 from your own route has status 401 and code `unauthenticated_user`, unless its body names another code.',
+    );
 
     const headers = await failure(() => ({
       headers: () => {

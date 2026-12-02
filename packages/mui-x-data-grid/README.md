@@ -47,7 +47,7 @@ from the browser, pass that URL with a `publishableKey` and `getToken`; see
 | `apiRef` | The grid's `apiRef`. With it, the helper describes the grid to the server and adapts answers to it. Without it, you still get answer checking and readable errors. |
 | `headers` | An object, or a function returning one (it may be async), added to each request. |
 | `publishableKey` | A publishable key, sent as `x-api-key`. For calling the gateway from the browser. |
-| `getToken` | Returns your end user's token, called for every request and sent as `Authorization: Bearer …`. If it throws or returns nothing, the prompt fails with "Sign in to use the assistant." (`sign_in`) and nothing is sent. |
+| `getToken` | Returns your end user's token, called for every request and sent as `Authorization: Bearer …`. If it throws or returns nothing, the prompt fails with "Sign in to use the assistant." (`unauthenticated_user`) and nothing is sent. |
 | `additionalContext`, `privateMode`, `referenceId` | Sent in the request's `options`, as the stock resolver sends them. |
 
 ## Errors
@@ -61,10 +61,10 @@ The helper's own failures, each code exported as `<NAME>_CODE` beside its senten
 
 | `code` | Sentence | When |
 |---|---|---|
-| `sign_in` | `SIGN_IN`: "Sign in to use the assistant." | `getToken` threw or returned nothing. Nothing was sent. |
+| `unauthenticated_user` | `SIGN_IN`: "Sign in to use the assistant." | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. |
 | `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw. The user sees this sentence, never the text of what it threw; the original is in `cause`. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
-| `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON. `status` 404 usually means `url` is wrong. |
+| `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. |
 
 An error from the gateway keeps the gateway's own code, `status`, `retryAfter` and `detail`.

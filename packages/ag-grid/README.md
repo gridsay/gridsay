@@ -137,7 +137,7 @@ try {
 
 Show `error.message` to your user; tell failures apart by `error.code`, never by the message, because messages may change.
 
-A declined question has `status` 422 and `code` `query_not_understood`, and the grid is unchanged. A caller your route turns away gets `status` 401 and "Sign in to use the assistant."
+A declined question has `status` 422 and `code` `query_not_understood`, and the grid is unchanged. A caller your route turns away gets `status` 401, `code` `unauthenticated_user` and the sentence your route sent, "Sign in to use the assistant." above.
 
 ## Options
 
@@ -175,13 +175,13 @@ From the helper itself, with no gateway involved. Each code is exported as `<NAM
 | `no_schema` | `NO_SCHEMA`: "The assistant can't read this grid's schema. Register AiToolkitModule and GridStateModule." | The grid gave no schema. Nothing was sent. | Register both modules (step 2). |
 | `no_state` | `NO_STATE`: "The assistant can't read this grid's state. Register AiToolkitModule and GridStateModule." | The grid gave no state. Nothing was sent. | Register both modules (step 2). |
 | `cannot_apply` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | The grid refused the answer in `setState` and was put back as it was. What the grid threw is in `error.cause`. | Ask again. If it repeats, read `error.cause`. |
-| `sign_in` | `SIGN_IN`: "Sign in to use the assistant." | `getToken` threw or returned nothing. Nothing was sent. | Sign the user in, or fix `getToken`. |
+| `unauthenticated_user` | `SIGN_IN`: "Sign in to use the assistant." | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. | Sign the user in, or fix `getToken` or your route's sign-in check. |
 | `unexpected_error` | `INVALID_ANSWER` | Your `headers` function threw. What it threw is in `error.cause`. | Fix `headers`. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request did not get an answer, or the answer was cut off. `error.status` is set when a response arrived. | Check that your route is running, then ask again. |
-| `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON. `error.status` 404 usually means a wrong route path. | Check `url` and your route. |
+| `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `error.status` 404 usually means a wrong route path. | Check `url` and your route. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. | Make your route return Gridsay's response unchanged. |
 
-A 401 from your own route has the status and no code.
+A 401 from your own route has status 401 and code `unauthenticated_user`, unless its body names another code.
 
 ## How it behaves
 
