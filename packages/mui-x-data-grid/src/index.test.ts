@@ -12,7 +12,7 @@ import {
   NOT_JSON,
   NOT_JSON_CODE,
   type PromptResolverOptions,
-  SIGN_IN,
+  UNAUTHENTICATED_USER,
   UNAUTHENTICATED_USER_CODE,
 } from './index';
 
@@ -121,14 +121,20 @@ describe('request', () => {
 
   test('asks the user to sign in and sends nothing when there is no token', async () => {
     const fetch = mockFetch();
-    await expect(resolver({ getToken: () => '' })('q', '[]')).rejects.toThrow(SIGN_IN);
+    await expect(resolver({ getToken: () => '' })('q', '[]')).rejects.toThrow(UNAUTHENTICATED_USER);
     const throwing = resolver({
       getToken: () => {
         throw new Error('expired');
       },
     });
     await expect(throwing('q', '[]')).rejects.toMatchObject({
-      message: SIGN_IN,
+      message: UNAUTHENTICATED_USER,
+      code: UNAUTHENTICATED_USER_CODE,
+    });
+    // A signed-out user's `null`, as auth libraries return it, compiles and is refused the same way.
+    const signedOut = resolver({ getToken: async (): Promise<string | null> => null });
+    await expect(signedOut('q', '[]')).rejects.toMatchObject({ code: UNAUTHENTICATED_USER_CODE });
+    await expect(resolver({ getToken: () => undefined })('q', '[]')).rejects.toMatchObject({
       code: UNAUTHENTICATED_USER_CODE,
     });
     expect(sent).toHaveLength(0);

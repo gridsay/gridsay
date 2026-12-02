@@ -148,7 +148,7 @@ A declined question has `status` 422 and `code` `query_not_understood`, and the 
 | `url` | Required. Where the question is posted: your route. To call Gridsay from the browser with a publishable key, use `https://api.gridsay.com/api/v1/aggrid/prompt`; the key needs your site's origin and a way to identify end users, both set in the console. |
 | `schema` | Passed as it is to `getStructuredSchema`: `exclude` (`'aggregation'`, `'filter'`, `'sort'`, `'pivot'`, `'columnVisibility'`, `'columnSizing'`, `'rowGroup'`) and `columns` (a `description` and `includeSetValues` per column id). |
 | `headers` | Extra request headers, or a function that returns them. |
-| `publishableKey`, `getToken` | For calling Gridsay from the browser. `publishableKey` is sent as `x-api-key`; `getToken` returns the signed-in user's token, sent as a bearer token. |
+| `publishableKey`, `getToken` | For calling Gridsay from the browser. `publishableKey` is sent as `x-api-key`; `getToken` returns the signed-in user's token, sent as a bearer token, or nothing (`null` or `undefined`, at once or from a promise) when they are signed out. |
 | `additionalContext` | Extra text for the assistant about your grid. |
 | `privateMode` | Gridsay stores counters only, never the question or the answer. |
 | `referenceId` | Your id for the end user. |
@@ -175,7 +175,7 @@ From the helper itself, with no gateway involved. Each code is exported as `<NAM
 | `no_schema` | `NO_SCHEMA`: "The assistant can't read this grid's schema. Register AiToolkitModule and GridStateModule." | The grid gave no schema. Nothing was sent. | Register both modules (step 2). |
 | `no_state` | `NO_STATE`: "The assistant can't read this grid's state. Register AiToolkitModule and GridStateModule." | The grid gave no state. Nothing was sent. | Register both modules (step 2). |
 | `cannot_apply` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | The grid refused the answer in `setState` and was put back as it was. What the grid threw is in `error.cause`. | Ask again. If it repeats, read `error.cause`. |
-| `unauthenticated_user` | `SIGN_IN`: "Sign in to use the assistant." | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. | Sign the user in, or fix `getToken` or your route's sign-in check. |
+| `unauthenticated_user` | `UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route's own sentence) | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. | Sign the user in, or fix `getToken` or your route's sign-in check. |
 | `unexpected_error` | `INVALID_ANSWER` | Your `headers` function threw. What it threw is in `error.cause`. | Fix `headers`. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request did not get an answer, or the answer was cut off. `error.status` is set when a response arrived. | Check that your route is running, then ask again. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `error.status` 404 usually means a wrong route path. | Check `url` and your route. |

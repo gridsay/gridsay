@@ -88,7 +88,11 @@ export default function OrdersPage() {
           </div>
         </form>
         <p data-testid="answer" role="status" className={error ? 'error' : 'answer'}>
-          {assistant.pending ? 'Reading the table…' : error ? `Nothing changed. ${error}` : answer}
+          {assistant.pending
+            ? 'Reading the table…'
+            : error
+              ? `Nothing changed. ${error.message}`
+              : answer}
         </p>
         <details>
           <summary>Try a question</summary>

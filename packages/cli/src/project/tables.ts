@@ -166,7 +166,7 @@ export function authorizeFile(authorizePath: string, typescript: boolean): strin
  * the route could otherwise ask on your key. Replace the body with your app's own sign-in check:
  *
  *   const user = await getSignedInUser(request); // your sign-in, from its session cookie
- *   return user ? null : Response.json({ ok: false, message: 'Sign in to use the assistant.' }, { status: 401 });
+ *   return user ? null : Response.json({ ok: false, code: 'unauthenticated_user', message: 'Sign in to use the assistant.' }, { status: 401 });
  *
  * Return \`null\` to let the request through, or the response to send instead.
  */
@@ -176,7 +176,7 @@ ${refusedLine}
   return Response.json(
     {
       ok: false,
-      code: 'unauthorized',
+      code: 'unauthenticated_user',
       statusCode: 401,
       message:
         "This example refuses requests outside development. Add your app's sign-in check to authorize.ts.",

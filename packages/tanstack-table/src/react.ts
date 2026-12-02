@@ -23,7 +23,7 @@ export type TableAssistantState = {
    */
   undo: () => boolean;
   /**
-   * Starts a new conversation, forgets what `undo` would put back and clears `error` and `failure`;
+   * Starts a new conversation, forgets what `undo` would put back and clears `error`;
    * the table stays as it is. A question still waiting for its answer changes the table no further;
    * its request is not cancelled, so the server may still answer it, and charge for it.
    */
@@ -32,10 +32,11 @@ export type TableAssistantState = {
   canUndo: boolean;
   /** True while a question is being answered. */
   pending: boolean;
-  /** Why the last question was not answered, as a sentence for the user; null otherwise. */
-  error: string | null;
-  /** The whole error behind `error`: read its `code`, `status`, `retryAfter` and `detail`. */
-  failure: GridsayError | null;
+  /**
+   * Why the last question was not answered; null otherwise. Show `error.message` to the user, and
+   * read `code`, `status`, `retryAfter` and `detail` to tell failures apart.
+   */
+  error: GridsayError | null;
 };
 
 /** Reads through to the latest value, so the assistant made on the first render follows the props. */
@@ -57,21 +58,21 @@ export function useTableAssistant(
     createTableAssistant(latest(tableRef), latest(optionsRef)),
   );
   const [count, setCount] = useState(0);
-  const [failure, setFailure] = useState<GridsayError | null>(null);
+  const [error, setError] = useState<GridsayError | null>(null);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
 
   const ask = useCallback(
     async (question: string) => {
-      setFailure(null);
+      setError(null);
       setCount((n) => n + 1);
       try {
         await assistant.ask(question);
-        setFailure(null);
+        setError(null);
         return true;
       } catch (cause) {
         if (cause instanceof GridsayError && cause.code === RESET_CODE) return false;
         // The assistant rejects only with a GridsayError; anything else never reaches the user as is.
-        setFailure(
+        setError(
           cause instanceof GridsayError
             ? cause
             : new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause }),
@@ -86,14 +87,14 @@ export function useTableAssistant(
   const undo = useCallback(() => {
     const restored = assistant.undo();
     if (restored) {
-      setFailure(null);
+      setError(null);
       refresh();
     }
     return restored;
   }, [assistant]);
   const reset = useCallback(() => {
     assistant.reset();
-    setFailure(null);
+    setError(null);
     refresh();
   }, [assistant]);
   return {
@@ -102,7 +103,6 @@ export function useTableAssistant(
     reset,
     canUndo: assistant.canUndo,
     pending: count > 0,
-    error: failure?.message ?? null,
-    failure,
+    error,
   };
 }

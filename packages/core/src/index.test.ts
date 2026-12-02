@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import type { RequestOptions } from './index';
 import * as api from './index';
 import {
   CONNECTION_FAILED,
@@ -9,7 +10,7 @@ import {
   NOT_JSON,
   NOT_JSON_CODE,
   type PromptData,
-  SIGN_IN,
+  UNAUTHENTICATED_USER,
   UNAUTHENTICATED_USER_CODE,
 } from './index';
 import { promptOptionsOf, readResponse, requestHeaders } from './internal';
@@ -46,7 +47,7 @@ describe('requestHeaders', () => {
       throw new Error('signed out');
     },
   ])('rejects with the sign-in message when there is no token', async (getToken) => {
-    await expect(requestHeaders({ getToken })).rejects.toThrow(SIGN_IN);
+    await expect(requestHeaders({ getToken })).rejects.toThrow(UNAUTHENTICATED_USER);
     await expect(requestHeaders({ getToken })).rejects.toBeInstanceOf(GridsayError);
     await expect(requestHeaders({ getToken })).rejects.toMatchObject({
       code: UNAUTHENTICATED_USER_CODE,
@@ -91,7 +92,7 @@ describe('a 401', () => {
       Response.json({ error: 'no session' }, { status: 401 }),
     ]) {
       await expect(readResponse(silent)).rejects.toMatchObject({
-        message: SIGN_IN,
+        message: UNAUTHENTICATED_USER,
         code: UNAUTHENTICATED_USER_CODE,
         status: 401,
       });
@@ -249,4 +250,35 @@ test("every exported code is lower snake case, and only the sign-in one is the g
     if (name === 'UNAUTHENTICATED_USER_CODE') expect(GATEWAY).toContain(code);
     else expect(GATEWAY).not.toContain(code);
   }
+});
+
+test('getToken may give nothing, at once or later, as auth libraries do', async () => {
+  // A type error here means a signed-out user's `null` no longer compiles.
+  const nothing: NonNullable<RequestOptions['getToken']>[] = [
+    () => null,
+    () => undefined,
+    async () => null,
+    async () => undefined,
+  ];
+  for (const getToken of nothing) {
+    await expect(requestHeaders({ getToken })).rejects.toMatchObject({
+      message: UNAUTHENTICATED_USER,
+      code: UNAUTHENTICATED_USER_CODE,
+    });
+  }
+  const signedIn: RequestOptions = { getToken: async (): Promise<string | null> => 'tok' };
+  expect((await requestHeaders(signedIn)).authorization).toBe('Bearer tok');
+});
+
+test('every sentence is exported beside its code, as <NAME> and <NAME>_CODE', () => {
+  const sentences = Object.entries(api).filter(
+    ([name, value]) => typeof value === 'string' && !name.endsWith('_CODE'),
+  );
+  expect(sentences.map(([name]) => name).sort()).toEqual([
+    'CONNECTION_FAILED',
+    'INVALID_ANSWER',
+    'NOT_JSON',
+    'UNAUTHENTICATED_USER',
+  ]);
+  for (const [name] of sentences) expect(Object.keys(api)).toContain(`${name}_CODE`);
 });

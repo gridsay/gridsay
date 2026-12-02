@@ -4,6 +4,7 @@ import {
   GridsayError,
   type PromptRequest,
   type RequestHeaders,
+  type RequestOptions,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
 import type { GridApi } from './grid';
@@ -18,7 +19,7 @@ export {
   INVALID_ANSWER_CODE,
   NOT_JSON,
   NOT_JSON_CODE,
-  SIGN_IN,
+  UNAUTHENTICATED_USER,
   UNAUTHENTICATED_USER_CODE,
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
@@ -34,7 +35,7 @@ export type PromptResolverOptions = {
   /** A publishable key, sent as `x-api-key`. */
   publishableKey?: string;
   /** The end user's token, fetched for every request and sent as a bearer token. */
-  getToken?: () => string | Promise<string>;
+  getToken?: RequestOptions['getToken'];
   additionalContext?: string;
   privateMode?: boolean;
   /** Your id for the end user. */

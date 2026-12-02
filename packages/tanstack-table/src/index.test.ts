@@ -27,8 +27,9 @@ import {
   NOT_JSON,
   RESET,
   RESET_CODE,
-  SIGN_IN,
   type TableAssistantOptions,
+  UNAUTHENTICATED_USER,
+  UNAUTHENTICATED_USER_CODE,
   UNEXPECTED_ERROR_CODE,
 } from './index';
 import { inferType } from './infer';
@@ -724,7 +725,11 @@ describe('request', () => {
 
   test('rejects with a sentence for the user', async () => {
     const { ask } = setup({ getToken: () => '' });
-    await expect(ask('q')).rejects.toThrow(SIGN_IN);
+    await expect(ask('q')).rejects.toThrow(UNAUTHENTICATED_USER);
+    await wait();
+    // A signed-out user's `null`, as auth libraries return it, compiles and is refused the same way.
+    const signedOut = setup({ getToken: async (): Promise<string | null> => null });
+    await expect(signedOut.ask('q')).rejects.toMatchObject({ code: UNAUTHENTICATED_USER_CODE });
     await wait();
 
     const plain = setup();
