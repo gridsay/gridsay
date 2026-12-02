@@ -103,7 +103,7 @@ describe('1 and 4. the project cannot choose the programs the tool runs', () => 
 });
 
 describe('2. a committed bare-repository layout does not answer for the real repository', () => {
-  test('git must report the repository the tool found', async () => {
+  test('git answers for the repository the tool found', async () => {
     const repo = fixture({ dependencies: {}, dirs: [] });
     const root = path.join(repo, 'web');
     mkdirSync(path.join(root, 'app'), { recursive: true });
@@ -118,10 +118,11 @@ describe('2. a committed bare-repository layout does not answer for the real rep
     );
     writeFileSync(path.join(root, 'info/exclude'), '.env.local\n');
     await signedIn(root);
-    expect(await harness.run('init', '--json', '--yes')).toBe(7);
-    expect(harness.json()).toMatchObject({ code: 'git_unavailable' });
-    expect(existsSync(path.join(root, '.env.local'))).toBe(false);
-    expect(keyRequests()).toEqual([]);
+    // git is told to use the repository the tool found, so the planted exclude is never read: the
+    // real repository does not ignore the file, and init adds the line.
+    expect(await harness.run('init', '--json', '--yes')).toBe(0);
+    expect(read(root, '.gitignore')).toBe('/.env.local\n');
+    git(repo, 'check-ignore', '-q', 'web/.env.local');
   });
 });
 

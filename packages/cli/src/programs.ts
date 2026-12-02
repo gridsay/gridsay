@@ -1,17 +1,36 @@
-import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { enclosingRoots, isInside } from './paths';
+import { isInside } from './paths';
 
 // The programs the tool starts (git, the browser opener) are found by the tool itself: never in
 // the project or its repository, where a committed `node_modules/.bin/git` or `git.cmd` would
 // otherwise be run, and never through a shell.
 
-/** The folders a command run in `cwd` must not take programs from. */
+/** The real path, with the case the file system stores (macOS paths are case-insensitive). */
+const real = (target: string) => realpathSync.native(target);
+
+/**
+ * The folders a command run in `cwd` must not take programs from: the folder itself and every
+ * folder above it that holds a `.git` or a `package.json`, a project or repository someone else
+ * may have written.
+ */
 export function untrustedRoots(cwd: string): string[] {
-  return [realpathSync(cwd), ...enclosingRoots(cwd)];
+  const start = real(cwd);
+  const roots = [start];
+  for (let current = start; path.dirname(current) !== current; current = path.dirname(current)) {
+    const parent = path.dirname(current);
+    if (existsSync(path.join(parent, '.git')) || existsSync(path.join(parent, 'package.json')))
+      roots.push(parent);
+  }
+  return roots;
 }
 
-/** A program by full real path, from absolute PATH entries outside `untrusted`; null if none. */
+/**
+ * A program from PATH: only absolute entries whose real path is outside `untrusted` and has no
+ * `node_modules` folder in it (npx and package scripts put every parent's node_modules/.bin on
+ * PATH). Returns the path as found on PATH, so a shim that decides by its own name still works;
+ * the real path is used only to decide trust. Null when none qualifies.
+ */
 export function findProgram(
   name: string,
   env: Record<string, string | undefined>,
@@ -23,14 +42,16 @@ export function findProgram(
   const value = Object.entries(env).find(([key]) =>
     (windows ? /^path$/i : /^PATH$/).test(key),
   )?.[1];
-  const outside = (target: string) => !untrusted.some((root) => isInside(root, target));
+  const trusted = (target: string) =>
+    !untrusted.some((root) => isInside(root, target)) &&
+    !target.split(/[\\/]/).includes('node_modules');
   for (const entry of (value ?? '').split(windows ? ';' : ':')) {
     if (!entry || !paths.isAbsolute(entry)) continue;
     try {
-      const directory = realpathSync(entry);
-      if (!outside(directory)) continue;
-      const file = realpathSync(paths.join(directory, windows ? `${name}.exe` : name));
-      if (!outside(file) || !statSync(file).isFile()) continue;
+      if (!trusted(real(entry))) continue;
+      const file = paths.join(entry, windows ? `${name}.exe` : name);
+      const target = real(file);
+      if (!trusted(target) || !statSync(target).isFile()) continue;
       if (!windows) accessSync(file, constants.X_OK);
       return file;
     } catch {
@@ -55,7 +76,7 @@ export function programEnv(
     'HOME',
     'LANG',
     'TMPDIR',
-    ...(windows ? ['SYSTEMROOT', 'COMSPEC'] : []),
+    ...(windows ? ['SYSTEMROOT', 'COMSPEC', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH'] : []),
     ...extra,
   ];
   const allowed = (key: string) => {

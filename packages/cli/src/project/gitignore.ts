@@ -1,9 +1,10 @@
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { Context } from '../context';
 import { CliError } from '../errors';
-import { enclosingRoots, repositoryRoot } from '../paths';
-import { findProgram } from '../programs';
+import { repositoryRoot } from '../paths';
+import { findProgram, untrustedRoots } from '../programs';
 import { appendToFile, destination } from '../safe-fs';
 
 export type IgnoreStatus =
@@ -19,13 +20,16 @@ export type IgnoreStatus =
  * named, so a committed bare layout in the project cannot answer, and fsmonitor, which would run
  * a program the repository's config names, is off.
  */
-function gitRunner(ctx: Context, root: string) {
-  const program = findProgram('git', ctx.env, ctx.platform, [root, ...enclosingRoots(root)]);
+function gitRunner(ctx: Context, root: string, repository: string) {
+  const program = findProgram('git', ctx.env, ctx.platform, untrustedRoots(root));
   if (!program) return null;
+  // Told which repository to use, git does not search: a layout planted on the way up is never
+  // read, whatever git's version.
+  const location = [`--git-dir=${path.join(repository, '.git')}`, `--work-tree=${repository}`];
   return (args: string[]) =>
     ctx.run(
       program,
-      ['-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', ...args],
+      [...location, '-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', ...args],
       { cwd: root, timeoutMs: 15_000 },
     );
 }
@@ -34,7 +38,8 @@ function gitRunner(ctx: Context, root: string) {
 function ignoredByFile(text: string, file: string): boolean {
   let ignored = false;
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
+    // git keeps leading spaces as part of the pattern; only trailing ones are dropped.
+    const line = raw.trimEnd();
     if (line === '' || line.startsWith('#')) continue;
     const negated = line.startsWith('!');
     // A rule ending in a slash matches folders only, never a file.
@@ -66,7 +71,7 @@ export async function ignoreStatus(
     return { kind: 'none', ignored: ignoredByFile(text, file), tracked: false };
   }
   const failed = { kind: 'failed', ignored: false, tracked: false } as const;
-  const git = gitRunner(ctx, root);
+  const git = gitRunner(ctx, root, repository);
   if (!git) return failed;
   // git must be answering for the repository the tool found, and no other.
   const top = await git(['rev-parse', '--show-toplevel']);

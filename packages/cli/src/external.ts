@@ -35,8 +35,10 @@ function refused(host: string, what: string) {
   );
 }
 
+export const validId = (value: string) => ID.test(value);
+
 export function checkedId(value: string, host: string): string {
-  if (!ID.test(value)) throw refused(host, 'an identifier');
+  if (!validId(value)) throw refused(host, 'an identifier');
   return value;
 }
 

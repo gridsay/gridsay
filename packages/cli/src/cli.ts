@@ -1,4 +1,5 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S node --
+// `--` stops Node reading options, --env-file among them, from the tool's own arguments.
 import { nodeContext } from './context';
 import { main } from './main';
 

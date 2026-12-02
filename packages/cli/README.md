@@ -8,7 +8,10 @@ command that installs the table's package, and the change to make in your grid c
 > **Not published yet.** Until it is on npm, run it from this repository:
 > `pnpm --filter @gridsay/cli build`, then `node packages/cli/dist/cli.js`.
 
-Node.js 20 or later.
+Node.js 20 or later. The `gridsay` command starts Node with `--`, so Node never reads options
+such as `--env-file` from the tool's own arguments. That uses `env -S`: macOS, and Linux with GNU
+coreutils 8.30 or later (Ubuntu 20.04 and later); BusyBox's `env` (Alpine) lacks it. Run the
+`gridsay` command, not `node …/cli.js`, which would let Node read those options again.
 
 ## The three commands
 
@@ -42,11 +45,14 @@ destination is checked by its real path, and `init` refuses to write through a s
 | `app/api/<route>/env.ts` | Reads the two variables. |
 
 **What it runs.** Only `git`, to check the env file is ignored, and your browser, to sign in.
-It finds them itself, outside the project and its repository, runs them by full path with no
-shell, and gives them only `PATH`, `HOME`, `LANG`, `LC_*` and `TMPDIR` (on Windows also
-`SystemRoot` and `ComSpec`) from your environment: no `GIT_*` variable and none of your tokens.
-In a git repository where git cannot be run that way, or answers for another repository, `init`
-writes no secret (exit 7).
+It finds them itself on `PATH`, skipping any folder inside the project, inside any folder above
+it that holds a `.git` or a `package.json`, or inside a `node_modules` folder. It runs them with
+no shell, and gives them only `PATH`, `HOME`, `LANG`, `LC_*` and `TMPDIR` (on Windows also
+`SystemRoot`, `ComSpec`, `USERPROFILE`, `HOMEDRIVE` and `HOMEPATH`) from your environment: no
+`GIT_*` variable and none of your tokens. git is told which repository to use, so it never
+searches for one. In a git repository where git cannot be run that way, `init` writes no secret
+(exit 7); this happens when the only git on `PATH` is inside such a folder, for example a
+dotfiles repository at your home folder.
 
 It **never runs your package manager**: installing runs the project's own code (hooks,
 lifecycle scripts, registry settings). It prints the exact command, such as

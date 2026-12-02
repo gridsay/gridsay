@@ -352,16 +352,23 @@ export async function init(tools: Tools, rawFlags: InitFlags) {
         ),
       );
       printer.protect(created.key);
+      const orphan = ` The key "${keyName}" was created but not saved: delete it at ${api.site}/app/keys.`;
       if (!KEY_FORMAT.test(created.key))
         throw new CliError(
           'invalid_response',
-          `${api.host} sent a key that does not look like one, so it was not written. Delete the key "${keyName}" at ${api.site}/app/keys.`,
+          `${api.host} sent a key that does not look like one, so it was not written.${orphan}`,
         );
-      result.key = {
-        id: checkedId(created.id, api.host),
-        name: keyName,
-        start: checkedStart(created.start, api.host, CREATED_KEY_START),
-      };
+      try {
+        result.key = {
+          id: checkedId(created.id, api.host),
+          name: keyName,
+          start: checkedStart(created.start, api.host, CREATED_KEY_START),
+        };
+      } catch (error) {
+        if (error instanceof CliError)
+          throw new CliError(error.code, `${error.message}${orphan}`, error.extra);
+        throw error;
+      }
     }
     try {
       oldMode = await writeVariables(root, envFile, {

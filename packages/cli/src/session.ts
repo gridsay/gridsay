@@ -5,11 +5,13 @@ import {
   type CliTokenPoll,
   cliAuthorizationSchema,
   cliDeviceNameSchema,
+  cliLogoutSchema,
   cliTokenPollSchema,
   cliTokenSchema,
 } from './contract/cli-auth';
 import type { CredentialStore, PendingSignIn, StoredSession } from './credentials';
 import { CliError } from './errors';
+import { validId } from './external';
 import type { Printer } from './output';
 
 export type Session = { token: string; fromEnv: boolean };
@@ -251,6 +253,23 @@ export async function waitForApproval(
         );
       case 'approved': {
         printer.protect(poll.token);
+        await store.clearPending();
+        // Checked before the token is kept: a refused answer leaves nothing usable behind.
+        if (!validId(poll.organization.id) || !validId(poll.user.id)) {
+          const revoked = await api
+            .call(
+              { method: 'POST', path: '/api/cli/logout', token: poll.token, body: {} },
+              cliLogoutSchema,
+            )
+            .then(
+              () => true,
+              () => false,
+            );
+          throw new CliError(
+            'invalid_response',
+            `${api.host} approved the sign-in but sent an identifier in a form the tool does not accept, so the sign-in was not kept. ${revoked ? 'The sign-in was revoked.' : `The tool could not revoke it: it ends by itself within the hour, or revoke it at ${api.site}/app/keys under "Command-line sign-ins".`} Update @gridsay/cli and try again.`,
+          );
+        }
         const session: StoredSession = {
           token: poll.token,
           expiresAt: poll.expiresAt,
