@@ -514,27 +514,40 @@ describe('a grid whose private props the helper cannot read', () => {
         return api;
       },
     ],
-  ])(
-    '%s: refused with unexpected_error naming the tested version; nothing sent or changed',
-    async (_, strip) => {
-      const fetch = mockFetch();
-      const grid = fakeGrid();
-      grid.api.state.pivoting.active = true;
-      const onPrompt = resolver({ apiRef: { current: strip(grid.api) } });
-      const error = await onPrompt('q', '[]').catch((caught: unknown) => caught);
-      expect(error).toBeInstanceOf(GridsayError);
-      expect(error).toMatchObject({ message: INVALID_ANSWER, code: UNEXPECTED_ERROR_CODE });
-      expect((error as GridsayError).detail).toContain(
-        'This helper release is tested with @mui/x-data-grid-premium 9.18.0: update @gridsay/mui-x-data-grid, or pin the grid to that version.',
-      );
-      expect(sent).toHaveLength(0);
-      expect(grid.grid.pivotChanges).toEqual([]);
-      fetch.mockRestore();
-    },
-  );
-
-  test('with the props there, the grid is read and the answer adapted to its grouping mode', async () => {
+  ])('%s: one warning, the question goes ahead, the helper adapts nothing', async (_, strip) => {
     const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const data = answer({
+      select: 2,
+      grouping: [{ column: 'country' }],
+      sorting: [{ column: 'country', direction: 'desc' }],
+    });
+    reply = () => json({ ok: true, data });
+    const grid = fakeGrid();
+    grid.grid.ids = ['a', 'b', 'c'];
+    const onPrompt = resolver({ apiRef: { current: strip(grid.api) } });
+    for (const question of ['one', 'two', 'three']) {
+      // The answer reaches the grid as the server sent it: select and sorting are the grid's to apply.
+      await expect(onPrompt(question, '[]')).resolves.toEqual(data);
+    }
+    await ticks();
+    expect(sent).toHaveLength(3);
+    expect(bodyOf().grid).toEqual({ disabled: ['charts'], state: {} });
+    expect(grid.grid.selected).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain(
+      'this version of MUI X Data Grid Premium has not been tested with this version of the helper, which is tested with @mui/x-data-grid-premium 9.18.0',
+    );
+    expect(String(warn.mock.calls[0]?.[0])).toContain(
+      "skips its own steps that depend on them (moving a grouped column's sort to the grouping column, selecting the top rows itself, keeping a chart's aggregation)",
+    );
+    warn.mockRestore();
+    fetch.mockRestore();
+  });
+
+  test('with the props there, no warning, and the answer adapted to its grouping mode', async () => {
+    const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const grid = fakeGrid({ rowGroupingColumnMode: 'multiple' });
     reply = () =>
       json({
@@ -549,6 +562,8 @@ describe('a grid whose private props the helper cannot read', () => {
     expect(result.sorting).toEqual([
       { column: '__row_group_by_columns_group_country__', direction: 'desc' },
     ]);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
     fetch.mockRestore();
   });
 });
@@ -576,6 +591,30 @@ describe('a grid unmounted while a question is out', () => {
     await ticks();
     expect(grid.grid.pivotChanges).toEqual([]);
     expect(grid.grid.selected).toBeUndefined();
+    fetch.mockRestore();
+  });
+
+  test('does not hold up the next question on a new grid', async () => {
+    const fetch = mockFetch();
+    reply = () => json({ ok: true, data: answer({ select: 2 }) });
+    // A data source still loading: the helper would wait up to 15 s for rows before selecting.
+    const old = fakeGrid({ dataSource: {} });
+    old.api.state.rows.loading = true;
+    const apiRef: { current: GridApi | null } = { current: old.api };
+    const onPrompt = resolver({ apiRef });
+    await onPrompt('one', '[]');
+    // Unmounted while the helper is already waiting for the old grid's rows.
+    await ticks();
+    apiRef.current = null;
+    const replacement = fakeGrid();
+    replacement.grid.ids = ['a', 'b', 'c'];
+    apiRef.current = replacement.api;
+    const started = Date.now();
+    await onPrompt('two', '[]');
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(old.grid.selected).toBeUndefined();
+    await ticks();
+    expect(replacement.grid.selected).toEqual(['a', 'b']);
     fetch.mockRestore();
   });
 

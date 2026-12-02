@@ -9,7 +9,7 @@ import {
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
-import type { GridApi } from './grid';
+import { type GridApi, readSwitches, untestedGrid } from './grid';
 import { finish, oneAtATime, type PromptResolver } from './queue';
 import { readSnapshot } from './snapshot';
 
@@ -48,11 +48,17 @@ export type PromptResolverOptions = {
 export function createPromptResolver(options: PromptResolverOptions): PromptResolver {
   const { url, apiRef } = options;
   const promptOptions = promptOptionsOf(options);
+  let warned = false;
 
   async function send(query: string, context: string, conversationId: string | undefined) {
     const api = apiRef?.current ?? null;
     const body: PromptRequest = { context, query, conversationId, options: promptOptions };
-    if (api) body.grid = readSnapshot(api);
+    const switches = api ? readSwitches(api) : undefined;
+    if (switches && !switches.on && !warned) {
+      warned = true;
+      console.warn(untestedGrid(switches.missing));
+    }
+    if (api) body.grid = readSnapshot(api, switches?.on);
     const init = {
       method: 'POST',
       headers: await requestHeaders(options),
@@ -66,7 +72,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     }
     const data = await readResponse(response);
     // Unmounted, or replaced, while the question was out: the helper no longer touches that grid.
-    return finish(api, data, () => apiRef?.current === api);
+    return finish(api, data, () => apiRef?.current === api, switches?.on);
   }
 
   // The grid shows a rejection's message as it is: what the page throws must not reach users.

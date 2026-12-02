@@ -1,5 +1,5 @@
 import type { PromptData } from '@gridsay/core';
-import { adapt, type GridApi, type Mounted } from './grid';
+import { adapt, type GridApi, type Mounted, type Switches } from './grid';
 
 /**
  * The grid's `onPrompt`, declared here so a grid release cannot change it. A test checks it still
@@ -17,8 +17,13 @@ export type Sent = { response: PromptData; applied: Promise<void> };
 type Send = (query: string, context: string, conversationId: string | undefined) => Promise<Sent>;
 type Call = { asked?: string; received?: string };
 
-export const finish = (api: GridApi | null, data: PromptData, mounted: Mounted) =>
-  api && mounted() ? adapt(api, data, mounted) : { response: data, applied: Promise.resolve() };
+export const finish = (
+  api: GridApi | null,
+  data: PromptData,
+  mounted: Mounted,
+  on: Switches | undefined,
+) =>
+  api && mounted() ? adapt(api, data, mounted, on) : { response: data, applied: Promise.resolve() };
 
 /** One prompt at a time, so a follow-up is sent after the previous answer is on the grid. */
 export function oneAtATime(send: Send): PromptResolver {

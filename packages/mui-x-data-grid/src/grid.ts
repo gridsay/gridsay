@@ -1,9 +1,4 @@
-import {
-  GridsayError,
-  INVALID_ANSWER,
-  type PromptData,
-  UNEXPECTED_ERROR_CODE,
-} from '@gridsay/core';
+import type { PromptData } from '@gridsay/core';
 import { isRecord } from '@gridsay/core/internal';
 
 // Declared here, not taken from the grid's types, so a grid release cannot change this package's API.
@@ -68,7 +63,7 @@ export type GridApi = {
 export const SINGLE_GROUPING_FIELD = '__row_group_by_columns_group__';
 export const groupingField = (column: string) => `__row_group_by_columns_group_${column}__`;
 
-/** The grid release this helper release is tested with, named when an untested grid is refused. */
+/** The grid release this helper release is tested with. */
 export const TESTED_GRID = '@mui/x-data-grid-premium 9.18.0';
 
 /** Root props the grid always fills in, with its defaults, in the tested release. */
@@ -82,24 +77,28 @@ const SWITCHES = [
   'rowGroupingColumnMode',
 ] as const;
 
+export type Switches = {
+  filtering: boolean;
+  sorting: boolean;
+  grouping: boolean;
+  aggregation: boolean;
+  pivoting: boolean;
+  selection: boolean;
+  multipleGroupingColumns: boolean;
+  dataSource: boolean;
+};
+
 /**
  * Grid-wide props. The public API does not expose them, so they are read from the private API
- * the grid keeps on `apiRef.current`. When they are not there the helper refuses rather than guess.
+ * the grid keeps on `apiRef.current`. When they are not there, `on` is undefined: nothing is guessed.
  */
-export function readSwitches(api: object) {
+export function readSwitches(api: object): { on: Switches | undefined; missing: string[] } {
   const symbol = Object.getOwnPropertySymbols(api).find((s) => s.description === 'mui.api_private');
   const privateApi: unknown = symbol && Reflect.get(api, symbol);
   const props = isRecord(privateApi) && isRecord(privateApi.rootProps) ? privateApi.rootProps : {};
   const missing = SWITCHES.filter((key) => !(key in props));
-  if (missing.length > 0) {
-    throw new GridsayError(INVALID_ANSWER, {
-      code: UNEXPECTED_ERROR_CODE,
-      detail:
-        `This version of MUI X Data Grid Premium does not expose what @gridsay/mui-x-data-grid reads (${missing.join(', ')}). ` +
-        `This helper release is tested with ${TESTED_GRID}: update @gridsay/mui-x-data-grid, or pin the grid to that version.`,
-    });
-  }
-  return {
+  if (missing.length > 0) return { on: undefined, missing };
+  const on = {
     filtering: props.disableColumnFilter !== true,
     sorting: props.disableColumnSorting !== true,
     grouping: props.disableRowGrouping !== true,
@@ -109,7 +108,15 @@ export function readSwitches(api: object) {
     multipleGroupingColumns: props.rowGroupingColumnMode === 'multiple',
     dataSource: props.dataSource != null,
   };
+  return { on, missing };
 }
+
+/** Printed once per resolver when the grid's settings are not where the tested release keeps them. */
+export const untestedGrid = (missing: string[]) =>
+  `@gridsay/mui-x-data-grid: this version of MUI X Data Grid Premium has not been tested with this version of the helper, which is tested with ${TESTED_GRID}. ` +
+  `It could not read the grid's settings (${missing.join(', ')}), so it does not guess them: until a helper release names your grid version as tested, ` +
+  `it skips its own steps that depend on them (moving a grouped column's sort to the grouping column, selecting the top rows itself, keeping a chart's aggregation) ` +
+  `and does not tell the server which features you switched off. Questions still go ahead, and the grid applies each answer as it does by default.`;
 
 /** False once `apiRef` no longer points at the grid the question was asked on: it is left alone. */
 export type Mounted = () => boolean;
@@ -140,54 +147,75 @@ function selectTop(api: GridApi, count: number) {
   api.setRowSelectionModel({ type: 'include', ids: new Set(ids) });
 }
 
-function rowsSet(api: GridApi, timeout: number) {
+/** How often a wait checks that its grid is still mounted. */
+const DETACH_CHECK_MS = 50;
+
+/**
+ * Listens to the grid until `timeout`, ending at once when the grid is detached: a detached grid
+ * never fires again, and the next question, perhaps on a new grid, must not wait for it.
+ */
+function listen(
+  api: GridApi,
+  event: 'rowsSet' | 'aggregationModelChange',
+  timeout: number,
+  mounted: Mounted,
+  handler: (stop: () => void) => void,
+) {
   return new Promise<void>((resolve) => {
-    const done = () => {
+    if (!mounted()) return resolve();
+    const stop = () => {
       clearTimeout(timer);
+      clearInterval(watch);
       unsubscribe();
       resolve();
     };
-    const timer = setTimeout(done, timeout);
-    const unsubscribe = api.subscribeEvent('rowsSet', done);
+    const timer = setTimeout(stop, timeout);
+    const watch = setInterval(() => {
+      if (!mounted()) stop();
+    }, DETACH_CHECK_MS);
+    const unsubscribe = api.subscribeEvent(event, () => handler(stop));
   });
 }
+
+const rowsSet = (api: GridApi, timeout: number, mounted: Mounted) =>
+  listen(api, 'rowsSet', timeout, mounted, (stop) => stop());
 
 const sameAggregation = (a: Record<string, string>, b: Record<string, string>) =>
   Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
 
 /** The charts integration writes back a stale aggregation model a render after a chart update. */
-function keepAggregation(api: GridApi, aggregation: PromptData['aggregation'], mounted: Mounted) {
-  return new Promise<void>((resolve) => {
-    const unsubscribe = api.subscribeEvent('aggregationModelChange', () => {
-      if (mounted() && !sameAggregation(api.state.aggregation.model, aggregation)) {
-        api.setAggregationModel(aggregation);
-      }
-    });
-    setTimeout(() => {
-      unsubscribe();
-      resolve();
-    }, 500);
+const keepAggregation = (api: GridApi, aggregation: PromptData['aggregation'], mounted: Mounted) =>
+  listen(api, 'aggregationModelChange', 500, mounted, () => {
+    if (mounted() && !sameAggregation(api.state.aggregation.model, aggregation)) {
+      api.setAggregationModel(aggregation);
+    }
   });
-}
 
 /**
  * Prepares a checked answer for the grid. `response` goes back to the grid, which applies it
  * synchronously; `applied` settles once the helper has finished its own changes after that.
  */
-export async function adapt(api: GridApi, data: PromptData, mounted: Mounted) {
-  const on = readSwitches(api);
-  const pivots = on.pivoting && 'columns' in data.pivoting;
-  const response: PromptData = { ...data, select: -1 };
-  if (on.grouping && !pivots && !on.dataSource && data.grouping.length > 0) {
-    response.sorting = sortGroups(data, on.multipleGroupingColumns);
-  }
+export async function adapt(
+  api: GridApi,
+  data: PromptData,
+  mounted: Mounted,
+  on: Switches | undefined,
+) {
+  const pivots = (on ? on.pivoting : true) && 'columns' in data.pivoting;
   // Leaving pivot mode restores the pre-pivot state in an effect on the next render, after the
   // grid has applied the answer. Leave first; the effect resets the rows just before restoring.
+  // Pivot mode can only be on when pivoting is, so this step needs none of the grid's settings.
   if (!pivots && api.state.pivoting.active && mounted()) {
-    const restored = rowsSet(api, 1_000);
+    const restored = rowsSet(api, 1_000, mounted);
     api.setPivotActive(false);
     await restored;
     await tick();
+  }
+  // Without the grid's settings, the steps that depend on them are skipped, not guessed.
+  if (!on) return { response: data, applied: Promise.resolve() };
+  const response: PromptData = { ...data, select: -1 };
+  if (on.grouping && !pivots && !on.dataSource && data.grouping.length > 0) {
+    response.sorting = sortGroups(data, on.multipleGroupingColumns);
   }
   const top = on.selection && data.select > 0 ? data.select : 0;
   const charted =
@@ -196,11 +224,11 @@ export async function adapt(api: GridApi, data: PromptData, mounted: Mounted) {
   const applied = (async () => {
     const kept = charted ? keepAggregation(api, data.aggregation, mounted) : undefined;
     await tick();
-    if (top > 0) {
+    if (top > 0 && mounted()) {
       if (on.dataSource) {
         await tick();
-        if (api.state.rows.loading) {
-          await rowsSet(api, 15_000);
+        if (mounted() && api.state.rows.loading) {
+          await rowsSet(api, 15_000, mounted);
           await tick();
         }
       }

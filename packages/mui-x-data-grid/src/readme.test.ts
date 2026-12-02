@@ -115,7 +115,13 @@ describe('what the README must say', () => {
       'It runs after the panel has shown the answer as applied, so its error cannot be shown there',
     );
     expect(text).toContain('the helper does nothing more to that grid');
-    expect(text).toContain('it refuses before sending anything, with `unexpected_error`');
+    expect(text).toContain(
+      'It then prints one console warning per resolver and the question goes ahead.',
+    );
+    expect(text).toContain(
+      'Other changes in a grid version the helper was not tested with may go unnoticed; that is why the tested version is stated.',
+    );
+    expect(text).not.toMatch(/refuses (before sending|with `unexpected_error`)/);
     expect(text).not.toContain('treats every feature as switched on');
   });
 

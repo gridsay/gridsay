@@ -8,7 +8,7 @@ import type {
 } from '@gridsay/core';
 import { isRecord } from '@gridsay/core/internal';
 import type { ValueOptions } from '@mui/x-data-grid-premium';
-import { type Column, type GridApi, readSwitches, SINGLE_GROUPING_FIELD } from './grid';
+import { type Column, type GridApi, SINGLE_GROUPING_FIELD, type Switches } from './grid';
 
 type Option = NonNullable<GridColumnLimits['options']>[number];
 type State = NonNullable<GridSnapshot['state']>;
@@ -126,16 +126,23 @@ function readState(api: GridApi, columns: Map<string, Column>): State {
   return state;
 }
 
+function switchedOff(on: Switches): GridFeature[] {
+  const off: GridFeature[] = [];
+  if (!on.filtering) off.push('filtering');
+  if (!on.sorting) off.push('sorting');
+  if (!on.grouping) off.push('grouping');
+  if (!on.aggregation) off.push('aggregation');
+  if (!on.pivoting) off.push('pivoting');
+  if (!on.selection) off.push('selection');
+  return off;
+}
+
 /** What the grid allows and shows, leaving out everything at its default. */
-export function readSnapshot(api: GridApi): GridSnapshot {
-  const on = readSwitches(api);
+export function readSnapshot(api: GridApi, on: Switches | undefined): GridSnapshot {
   const disabled: GridFeature[] = [];
-  if (!on.filtering) disabled.push('filtering');
-  if (!on.sorting) disabled.push('sorting');
-  if (!on.grouping) disabled.push('grouping');
-  if (!on.aggregation) disabled.push('aggregation');
-  if (!on.pivoting) disabled.push('pivoting');
-  if (!on.selection) disabled.push('selection');
+  // Settings the helper could not read are left out rather than guessed; the grid itself still
+  // ignores the parts of an answer for features it has switched off.
+  if (on) disabled.push(...switchedOff(on));
   if (!api.state.chartsIntegration.activeChartId) disabled.push('charts');
 
   const all = api.getAllColumns().filter((c) => !isGenerated(c.field) && c.field.length <= 255);
