@@ -58,8 +58,9 @@ Not in 0.1.0, and planned without a date:
 - A timeout, or an `AbortSignal`, for a question.
 - A way to start a new conversation without creating a new assistant (`reset()`) in
   `@gridsay/ag-grid`.
-- One `undo` across the packages: today it is synchronous in `@gridsay/tanstack-table` and
-  returns a promise in `@gridsay/ag-grid`.
+- `undo` differs across the packages: `@gridsay/ag-grid` has a queued, asynchronous `undo` that
+  waits for earlier questions. The other helpers are 0.x and may change theirs before their own
+  1.0.
 
 AG Grid is a trademark of AG Grid Ltd. Gridsay is an independent product, not affiliated with,
 sponsored or endorsed by AG Grid Ltd. Nor is it affiliated with, sponsored or endorsed by MUI or

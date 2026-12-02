@@ -103,7 +103,10 @@ export function Orders({ rowData }: { rowData: Order[] }) {
       />
       <button
         type="button"
-        onClick={async () => alert(await assistant.current?.ask('orders over 500 from Germany'))}
+        onClick={async () => {
+          const answer = await assistant.current?.ask('orders over 500 from Germany');
+          if (answer) alert(answer.explanation);
+        }}
       >
         Ask
       </button>
@@ -126,11 +129,11 @@ const { ask, undo } = createAgGridAssistant(api, { url: '/api/ag-grid' });
 ### 5. Ask
 
 ```js
-const sentence = await ask('orders over 500 from Germany, newest first'); // show it to the user
+const { explanation } = await ask('orders over 500 from Germany, newest first'); // show it to the user
 const restored = await undo(); // false when there is nothing to undo
 ```
 
-The grid changes, and `sentence` says what changed. Each answer's conversation goes with the next question, so "only the paid ones" builds on the last answer. To start a new conversation, create a new assistant.
+The grid changes, and `explanation` says what changed. Each answer's conversation goes with the next question, so "only the paid ones" builds on the last answer. To start a new conversation, create a new assistant.
 
 ### 6. See a refusal
 
@@ -140,7 +143,7 @@ When the assistant cannot do what was asked, or something goes wrong, `ask` reje
 import { GridsayError } from '@gridsay/ag-grid';
 
 try {
-  showToUser(await ask('make a chart of orders by country'));
+  showToUser((await ask('make a chart of orders by country')).explanation);
 } catch (error) {
   if (!(error instanceof GridsayError)) throw error;
   showToUser(error.message); // for a question the assistant declines: its own sentence
@@ -154,7 +157,7 @@ A declined question has `status` 422 and `code` `query_not_understood`, and the 
 
 ## Options
 
-`createAgGridAssistant(api, options)` returns `{ ask, undo }`.
+`createAgGridAssistant(api, options)` returns `{ ask, undo }`. `ask(question)` resolves with an `AgGridAnswer`, `{ explanation }`; `undo()` resolves with `true`, or `false` when there is nothing to undo.
 
 | Option | Meaning |
 |---|---|
@@ -200,7 +203,7 @@ A 401 from your own route has status 401 and code `unauthenticated_user`, unless
 
 - **Every question reads the grid again**: its schema and state, so manual changes and follow-ups are seen. On a very wide grid a follow-up may see only the latest exchange.
 - **One question at a time.** `ask` and `undo` run in call order.
-- **An answer that changes nothing leaves the grid alone.** `setState` is not called, and the sentence says why.
+- **An answer that changes nothing leaves the grid alone.** `setState` is not called, and `explanation` says why.
 - **A grid that rejects the answer** is put back as it was, and `ask` rejects with `cannot_apply`.
 - **`undo` puts back the sections the last answer changed**, leaving scroll, selection and anything else as they are now. It undoes one answer; it does not stack.
 - **`undo` after a failed question** puts back the last answer that was applied, since a failed one changed nothing. When the grid refuses what `undo` puts back, `undo` rejects with `cannot_apply`, and the answer can still be undone.
@@ -214,7 +217,9 @@ What it cannot do: in pivot mode, filters, visibility and widths name only the p
 
 ## Versioning
 
-`@gridsay/ag-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly; a core change that alters anything this package exports (types, `GridsayError`, codes, sentences) ships as a new major of `@gridsay/ag-grid`.
+`@gridsay/ag-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly. A core change that breaks anything this package exports (a removed or changed type, error code or sentence that callers match on) ships as a new major of `@gridsay/ag-grid`; a core change that only adds (a new optional field on `GridsayError` or on an answer, a new error code) ships as a minor.
+
+`AgGridApi` is described by shape. A minor may come to rely on further methods that AG Grid's own `GridApi` already has; that affects only hand-written stand-ins for the grid's API.
 
 ## Licence and attribution
 

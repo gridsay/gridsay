@@ -45,9 +45,15 @@ export type AgGridAssistantOptions = RequestOptions & {
   schema?: StructuredSchemaParams;
 };
 
+/** What `ask` resolves with. An object, so that later fields are additions. */
+export type AgGridAnswer = {
+  /** One sentence for the user on what changed, or why nothing did. */
+  explanation: string;
+};
+
 export type AgGridAssistant = {
   /** Answers the question on the grid and resolves with one sentence on what changed. */
-  ask: (question: string) => Promise<string>;
+  ask: (question: string) => Promise<AgGridAnswer>;
   /**
    * Puts back what the last answer changed, leaving every other part of the grid as it is now.
    * Waits for earlier asks and undos, then resolves false when there is nothing to undo. Rejects
@@ -145,7 +151,7 @@ export function createAgGridAssistant(
     return result;
   }
 
-  async function send(query: string): Promise<string> {
+  async function send(query: string): Promise<AgGridAnswer> {
     const schema = api.getStructuredSchema(options.schema);
     const state = api.getState();
     if (!isRecord(schema)) throw new GridsayError(NO_SCHEMA, { code: NO_SCHEMA_CODE });
@@ -180,7 +186,9 @@ export function createAgGridAssistant(
     const { gridState, propertiesToIgnore: ignore } = data;
     conversationId = data.conversationId;
     // A refusal sends back nothing to change; it must not replace what undo would restore.
-    if (Object.keys(gridState).every((key) => ignore.includes(key))) return data.explanation;
+    if (Object.keys(gridState).every((key) => ignore.includes(key))) {
+      return { explanation: data.explanation };
+    }
     try {
       apply(gridState, ignore);
     } catch (cause) {
@@ -191,7 +199,7 @@ export function createAgGridAssistant(
       throw new GridsayError(INVALID_ANSWER, { code: CANNOT_APPLY_CODE, cause });
     }
     last = { before, ignore };
-    return data.explanation;
+    return { explanation: data.explanation };
   }
 
   return {

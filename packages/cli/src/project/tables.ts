@@ -84,7 +84,7 @@ const { ask, undo, canUndo, pending, error } = useTableAssistant(table, {
     endpoint: '/api/v1/aggrid/prompt',
     component: {
       detail:
-        "Register AiToolkitModule and GridStateModule with your grid, then create the assistant from the grid's API (from onGridReady or createGrid) and show the sentence ask resolves with.",
+        "Register AiToolkitModule and GridStateModule with your grid, then create the assistant from the grid's API (from onGridReady or createGrid) and show the explanation ask resolves with.",
       code: `import { createAgGridAssistant } from '@gridsay/ag-grid';
 
 // \`api\` is the grid's API, from \`onGridReady\` or \`createGrid\`.
@@ -93,7 +93,7 @@ const { ask, undo } = createAgGridAssistant(api, {
   url: '/api/ag-grid', // your route, which adds your secret key and forwards to Gridsay
 });
 
-const sentence = await ask('orders over 500 from Germany, newest first'); // show it to the user
+const { explanation } = await ask('orders over 500 from Germany, newest first'); // show it to the user
 const restored = await undo(); // false when there is nothing to undo`,
     },
     note: 'AG Grid is in early access: the endpoint answers today and uses your credits, but is not supported yet; its behaviour and price may change.',

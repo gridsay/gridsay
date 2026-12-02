@@ -164,13 +164,13 @@ export function App() {
     const started = performance.now();
     let entry: Omit<Entry, 'id' | 'ms'>;
     try {
-      const sentence = await assistant.current.ask(query);
+      const { explanation } = await assistant.current.ask(query);
       const lines = describeChanges(
         changedSections(before, grid.getState()),
         headerName,
         formatValue,
       );
-      entry = { question: query, text: sentence, lines };
+      entry = { question: query, text: explanation, lines };
       if (lines.length) setCanUndo(true);
       setQuestion('');
     } catch (error) {

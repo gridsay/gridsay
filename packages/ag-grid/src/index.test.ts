@@ -373,7 +373,7 @@ describe('answer', () => {
   test('applies it with the properties to ignore and resolves with the explanation', async () => {
     const fetch = mockFetch();
     const { ask, grid } = setup();
-    await expect(ask('q')).resolves.toBe('Sorted by price, highest first.');
+    await expect(ask('q')).resolves.toEqual({ explanation: 'Sorted by price, highest first.' });
     expect(grid.sets).toEqual([
       {
         state: { ...answer().gridState, pivot: { pivotMode: false, pivotColIds: [] } },
@@ -396,7 +396,7 @@ describe('answer', () => {
         }),
       });
     const { ask, grid } = setup();
-    await expect(ask('q')).resolves.toBe('There is no revenue column.');
+    await expect(ask('q')).resolves.toEqual({ explanation: 'There is no revenue column.' });
     expect(grid.sets).toHaveLength(0);
     fetch.mockRestore();
   });
@@ -541,7 +541,9 @@ describe('errors', () => {
         : json({ ok: true, data: answer() });
     const { ask } = setup();
     await expect(ask('one')).rejects.toThrow('Slow down.');
-    await expect(ask('two')).resolves.toBe('Sorted by price, highest first.');
+    await expect(ask('two')).resolves.toEqual({
+      explanation: 'Sorted by price, highest first.',
+    });
     fetch.mockRestore();
   });
 });

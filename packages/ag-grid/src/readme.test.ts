@@ -413,13 +413,37 @@ describe('what the README must say, and must not', () => {
   });
 
   test('the versioning rule is stated, and core is pinned exactly on publish', () => {
-    expect(squash(readme)).toContain(
-      '`@gridsay/ag-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly; a core change that alters anything this package exports (types, `GridsayError`, codes, sentences) ships as a new major of `@gridsay/ag-grid`.',
+    const text = squash(readme);
+    expect(text).toContain(
+      '`@gridsay/ag-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly. A core change that breaks anything this package exports (a removed or changed type, error code or sentence that callers match on) ships as a new major of `@gridsay/ag-grid`; a core change that only adds (a new optional field on `GridsayError` or on an answer, a new error code) ships as a minor.',
+    );
+    expect(text).toContain(
+      "`AgGridApi` is described by shape. A minor may come to rely on further methods that AG Grid's own `GridApi` already has",
     );
     // pnpm publishes `workspace:*` as the exact version; `workspace:^` or `~` would be a range.
     expect(JSON.parse(texts['packages/ag-grid/package.json']).dependencies).toEqual({
       '@gridsay/core': 'workspace:*',
     });
+  });
+
+  test('no sample treats what ask resolves with as a string', async () => {
+    vi.stubGlobal('fetch', async () => answer());
+    await expect(createAgGridAssistant(fakeApi(), { url: '/route' }).ask('q')).resolves.toEqual({
+      explanation: 'Done.',
+    });
+    vi.unstubAllGlobals();
+    const samples = {
+      ...texts,
+      'packages/cli/src/project/tables.ts': read('../../cli/src/project/tables.ts'),
+    };
+    for (const [name, text] of Object.entries(samples)) {
+      for (const line of text.split('\n').filter((l) => /await\b.*\bask\(/.test(l))) {
+        // The result is unused, destructured, or read through `.explanation`.
+        expect(/^\s*(const answer = )?await\b|explanation/.test(line), `${name}: ${line}`).toBe(
+          true,
+        );
+      }
+    }
   });
 
   test('the npm README links only to the status page, the product page and the example', () => {
