@@ -19,6 +19,11 @@ table. See [gridsay.com](https://gridsay.com).
 The table packages and `@gridsay/core` are at 0.1.0. All packages are ESM only and MIT licensed;
 their APIs may change before 1.0.
 
+The helpers differ where their grids do. `@gridsay/ag-grid`'s `ask` resolves with an answer object
+(`{ explanation }`) and its `undo` is queued and asynchronous; `@gridsay/tanstack-table`'s `ask`
+resolves with nothing (its React hook's with `true` or `false`) and its `undo` is synchronous,
+returning `false` while a question is pending.
+
 ## Examples
 
 | Example | Shows | Grid licence |
@@ -58,9 +63,6 @@ Not in 0.1.0, and planned without a date:
 - A timeout, or an `AbortSignal`, for a question.
 - A way to start a new conversation without creating a new assistant (`reset()`) in
   `@gridsay/ag-grid`.
-- `undo` differs across the packages: `@gridsay/ag-grid` has a queued, asynchronous `undo` that
-  waits for earlier questions. The other helpers are 0.x and may change theirs before their own
-  1.0.
 
 AG Grid is a trademark of AG Grid Ltd. Gridsay is an independent product, not affiliated with,
 sponsored or endorsed by AG Grid Ltd. Nor is it affiliated with, sponsored or endorsed by MUI or

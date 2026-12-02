@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import * as core from '@gridsay/core';
@@ -280,6 +280,78 @@ async function ask(options: Partial<Parameters<typeof createAgGridAssistant>[1]>
   return { api, calls: upstream.mock.calls as Calls };
 }
 
+describe('what each sample shows the user', () => {
+  const ANSWER = { explanation: 'Done.' };
+  const ask = async () => ANSWER;
+  const undo = async () => true;
+
+  /** Runs sample code as the body of an async function with `scope` in reach; returns `result`. */
+  function run(code: string, scope: Record<string, unknown>, result = 'undefined') {
+    const body = stripTypeScriptTypes(code.replace(/^import [\s\S]*?;\n/gm, ''));
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
+      ...args: string[]
+    ) => (...values: unknown[]) => Promise<unknown>;
+    return new AsyncFunction(...Object.keys(scope), `${body}\nreturn ${result};`)(
+      ...Object.values(scope),
+    );
+  }
+
+  const block = (needle: string) => codeBlocks.find((b) => b.code.includes(needle))?.code ?? '';
+  const react =
+    block('<AgGridReact').match(/onClick=\{(async \(\) => \{[\s\S]*?\})\}\s*>/)?.[1] ?? '';
+  const errors = block('showToUser');
+  const shown = async (handler: string) => {
+    const seen: unknown[] = [];
+    await run(`await (${handler})();`, {
+      assistant: { current: { ask } },
+      alert: (value: unknown) => seen.push(value),
+    });
+    return seen;
+  };
+
+  test('the README React button alerts the explanation', async () => {
+    expect(await shown(react)).toEqual(['Done.']);
+  });
+
+  test('the check catches a sample that shows the answer object instead', async () => {
+    const mutated = react.replace('answer.explanation', 'answer');
+    expect(mutated).not.toBe(react);
+    expect(await shown(mutated)).not.toEqual(['Done.']);
+  });
+
+  test('the README error sample shows the explanation, and the check catches the object', async () => {
+    for (const [code, expected] of [
+      [errors, ['Done.']],
+      [errors.replace(').explanation', ')'), [ANSWER]],
+    ] as const) {
+      const seen: unknown[] = [];
+      await run(code, { ask, GridsayError, console, showToUser: (v: unknown) => seen.push(v) });
+      expect(seen).toEqual(expected);
+    }
+  });
+
+  test('the README step 5 sample and the CLI snippet give the explanation to show', async () => {
+    const cli = read('../../cli/src/project/tables.ts')
+      .match(/code: `(import \{ createAgGridAssistant \}[\s\S]*?)`,/)?.[1]
+      ?.replace(/\\`/g, '`');
+    expect(cli).toBeDefined();
+    expect(await run(block('await undo()'), { ask, undo }, 'explanation')).toBe('Done.');
+    const scope = { api: {}, createAgGridAssistant: () => ({ ask, undo }) };
+    expect(await run(cli ?? '', scope, 'explanation')).toBe('Done.');
+  });
+
+  test("the example app's history shows the explanation", async () => {
+    const app = read('../../../examples/ag-grid/src/app.tsx');
+    const asked = app.match(/^\s*const .+ = await assistant\.current\.ask\(query\);$/m)?.[0] ?? '';
+    const entry = app.match(/^\s*entry = \{ question: query, text: .+, lines \};$/m)?.[0] ?? '';
+    expect(asked && entry).toBeTruthy();
+    const code = `${asked}\nconst lines = [];\nlet entry;\n${entry}`;
+    expect(await run(code, { assistant: { current: { ask } }, query: 'q' }, 'entry.text')).toBe(
+      'Done.',
+    );
+  });
+});
+
 describe('what the README says about the helper', () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -412,38 +484,55 @@ describe('what the README must say, and must not', () => {
     expect(read('../../../examples/ag-grid/src/app.tsx')).not.toMatch(/watermark/i);
   });
 
-  test('the versioning rule is stated, and core is pinned exactly on publish', () => {
+  test('the versioning rule: codes are the contract, majors only for breaks', () => {
     const text = squash(readme);
     expect(text).toContain(
-      '`@gridsay/ag-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly. A core change that breaks anything this package exports (a removed or changed type, error code or sentence that callers match on) ships as a new major of `@gridsay/ag-grid`; a core change that only adds (a new optional field on `GridsayError` or on an answer, a new error code) ships as a minor.',
+      '`@gridsay/ag-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly.',
     );
     expect(text).toContain(
-      "`AgGridApi` is described by shape. A minor may come to rely on further methods that AG Grid's own `GridApi` already has",
+      '**Codes are the contract; sentences are not.** Match on `error.code`. The sentences (`error.message`, and the exported `NO_SCHEMA`, `INVALID_ANSWER` and the others) are for people and may be reworded in a minor.',
     );
-    // pnpm publishes `workspace:*` as the exact version; `workspace:^` or `~` would be a range.
-    expect(JSON.parse(texts['packages/ag-grid/package.json']).dependencies).toEqual({
-      '@gridsay/core': 'workspace:*',
-    });
+    expect(text).toContain(
+      '**A major** for anything that breaks what this package exports, whether the change is here or in `@gridsay/core`: a removed or changed export, type, option or error code, or a new required method on `AgGridApi`.',
+    );
+    expect(text).toContain(
+      '**A minor** for what only adds: a new optional field on `GridsayError` or on an answer, a new option, a new error code.',
+    );
+    expect(text).not.toMatch(/rely on further methods|messages may change/);
   });
 
-  test('no sample treats what ask resolves with as a string', async () => {
-    vi.stubGlobal('fetch', async () => answer());
-    await expect(createAgGridAssistant(fakeApi(), { url: '/route' }).ask('q')).resolves.toEqual({
-      explanation: 'Done.',
+  test('the packed package.json pins @gridsay/core to its exact version', () => {
+    const dir = mkdtempSync(`${tmpdir()}/ag-grid-pack-`);
+    const pack = spawnSync('pnpm', ['pack', '--pack-destination', dir], {
+      cwd: new URL('..', import.meta.url),
+      encoding: 'utf8',
     });
-    vi.unstubAllGlobals();
-    const samples = {
-      ...texts,
-      'packages/cli/src/project/tables.ts': read('../../cli/src/project/tables.ts'),
-    };
-    for (const [name, text] of Object.entries(samples)) {
-      for (const line of text.split('\n').filter((l) => /await\b.*\bask\(/.test(l))) {
-        // The result is unused, destructured, or read through `.explanation`.
-        expect(/^\s*(const answer = )?await\b|explanation/.test(line), `${name}: ${line}`).toBe(
-          true,
-        );
-      }
-    }
+    expect(pack.status, pack.stderr).toBe(0);
+    const tarball = readdirSync(dir).find((name) => name.endsWith('.tgz')) ?? '';
+    const untar = spawnSync('tar', [
+      '-xzf',
+      `${dir}/${tarball}`,
+      '-C',
+      dir,
+      'package/package.json',
+    ]);
+    expect(untar.status).toBe(0);
+    const packed = JSON.parse(readFileSync(`${dir}/package/package.json`, 'utf8'));
+    const { version } = JSON.parse(read('../../core/package.json')) as { version: string };
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(packed.dependencies).toEqual({ '@gridsay/core': version });
+  }, 30_000);
+
+  test('the README says what leaves the browser, and promises no rollback', () => {
+    const text = squash(readme);
+    expect(text).toContain(
+      "With every question, and with no opt-in, the helper sends the question, the grid's schema and the grid's whole state from `getState()`. The state can hold the values in your filters and the ids of selected and expanded rows",
+    );
+    expect(text).toContain(
+      '`schema.exclude` and `includeSetValues: false` limit the schema, not the state.',
+    );
+    expect(text).toContain('**Applying an answer and undoing are best effort.**');
+    expect(text).not.toMatch(/put back as it was|changed nothing|does not read your row data/);
   });
 
   test('the npm README links only to the status page, the product page and the example', () => {

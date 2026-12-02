@@ -8,6 +8,7 @@ Your users ask the grid in plain words: "orders over 500 from Germany, newest fi
 
 - **AG Grid 36.x.** This is written for 36.x and checked against AG Grid 36.0.0 and the newest 36.x. Older versions are not tested.
 - **Your own AG Grid Enterprise licence.** AG Grid's AI features need it. Without a licence key, AG Grid prints a notice in the console and may show a watermark.
+- **What leaves the browser.** With every question, and with no opt-in, the helper sends the question, the grid's schema and the grid's whole state from `getState()`. The state can hold the values in your filters and the ids of selected and expanded rows; if your `getRowId` builds ids from row data, that data goes too. `schema.exclude` and `includeSetValues: false` limit the schema, not the state. Column descriptions and set values (which come from your rows) go only if you ask for them in `schema.columns`.
 - **A Gridsay secret key.** Create one in the Gridsay console, under Keys. It stays on your server.
 
 ## From nothing to a first answer
@@ -151,7 +152,7 @@ try {
 }
 ```
 
-Show `error.message` to your user; tell failures apart by `error.code`, never by the message, because messages may change.
+Show `error.message` to your user; tell failures apart by `error.code`, never by the message, because messages may be reworded in a minor release.
 
 A declined question has `status` 422 and `code` `query_not_understood`, and the grid is unchanged. A caller your route turns away gets `status` 401, `code` `unauthenticated_user` and the sentence your route sent, "Sign in to use the assistant." above.
 
@@ -190,9 +191,9 @@ From the helper itself, with no gateway involved. Each code is exported as `<NAM
 |---|---|---|---|
 | `no_schema` | `NO_SCHEMA`: "The assistant can't read this grid's schema. Register AiToolkitModule and GridStateModule." | The grid gave no schema. Nothing was sent. | Register both modules (step 2). |
 | `no_state` | `NO_STATE`: "The assistant can't read this grid's state. Register AiToolkitModule and GridStateModule." | The grid gave no state. Nothing was sent. | Register both modules (step 2). |
-| `cannot_apply` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | The grid refused the answer in `setState` and was put back as it was, or (from `undo`) refused the state undo puts back. What the grid threw is in `error.cause`. | Ask again. If it repeats, read `error.cause`. |
+| `cannot_apply` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | The grid refused the answer in `setState`, or (from `undo`) refused what undo puts back. The helper tries to put the grid back, but a grid that refuses partway can keep some changes. What the grid threw is in `error.cause`. | Ask again, or call `undo`. If it repeats, read `error.cause`. |
 | `unauthenticated_user` | `UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route's own sentence) | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. | Sign the user in, or fix `getToken` or your route's sign-in check. |
-| `unexpected_error` | `INVALID_ANSWER` | Your `headers` function threw. What it threw is in `error.cause`. | Fix `headers`. |
+| `unexpected_error` | `INVALID_ANSWER` | Your `headers` function threw, or reading or serialising the grid's schema or state threw. Nothing was sent. What was thrown is in `error.cause`. | Fix `headers`, or read `error.cause`. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request did not get an answer, or the answer was cut off. `error.status` is set when a response arrived. | Check that your route is running, then ask again. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `error.status` 404 usually means a wrong route path. | Check `url` and your route. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. | Make your route return Gridsay's response unchanged. |
@@ -204,10 +205,10 @@ A 401 from your own route has status 401 and code `unauthenticated_user`, unless
 - **Every question reads the grid again**: its schema and state, so manual changes and follow-ups are seen. On a very wide grid a follow-up may see only the latest exchange.
 - **One question at a time.** `ask` and `undo` run in call order.
 - **An answer that changes nothing leaves the grid alone.** `setState` is not called, and `explanation` says why.
-- **A grid that rejects the answer** is put back as it was, and `ask` rejects with `cannot_apply`.
+- **Applying an answer and undoing are best effort.** When the grid refuses an answer partway, `ask` rejects with `cannot_apply` and the helper puts back the state from before the question. If the grid refuses that too, some of the answer's changes can remain, and `undo` tries again to put that state back.
 - **`undo` puts back the sections the last answer changed**, leaving scroll, selection and anything else as they are now. It undoes one answer; it does not stack.
-- **`undo` after a failed question** puts back the last answer that was applied, since a failed one changed nothing. When the grid refuses what `undo` puts back, `undo` rejects with `cannot_apply`, and the answer can still be undone.
-- **What is sent**: the question, the grid's schema and state, and, only if you ask for them in `schema.columns`, column descriptions and set values, which come from your rows. The helper does not read your row data.
+- **A failed `undo`** rejects with `cannot_apply`. Some sections may already be back; it keeps its snapshot, so calling `undo` again retries it. After a question that failed before reaching the grid, `undo` puts back the last answer that was applied.
+- **What is sent.** With every question, and with no opt-in, the helper sends the question, the grid's schema and the grid's whole state from `getState()`. The state can hold the values in your filters and the ids of selected and expanded rows; if your `getRowId` builds ids from row data, that data goes too. `schema.exclude` and `includeSetValues: false` limit the schema, not the state. Column descriptions and set values (which come from your rows) go only if you ask for them in `schema.columns`.
 
 ## Pivot mode
 
@@ -217,9 +218,11 @@ What it cannot do: in pivot mode, filters, visibility and widths name only the p
 
 ## Versioning
 
-`@gridsay/ag-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly. A core change that breaks anything this package exports (a removed or changed type, error code or sentence that callers match on) ships as a new major of `@gridsay/ag-grid`; a core change that only adds (a new optional field on `GridsayError` or on an answer, a new error code) ships as a minor.
+`@gridsay/ag-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly.
 
-`AgGridApi` is described by shape. A minor may come to rely on further methods that AG Grid's own `GridApi` already has; that affects only hand-written stand-ins for the grid's API.
+- **Codes are the contract; sentences are not.** Match on `error.code`. The sentences (`error.message`, and the exported `NO_SCHEMA`, `INVALID_ANSWER` and the others) are for people and may be reworded in a minor.
+- **A major** for anything that breaks what this package exports, whether the change is here or in `@gridsay/core`: a removed or changed export, type, option or error code, or a new required method on `AgGridApi`.
+- **A minor** for what only adds: a new optional field on `GridsayError` or on an answer, a new option, a new error code.
 
 ## Licence and attribution
 
