@@ -1,0 +1,147 @@
+/// <reference types="node" />
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import type { PromptData, PromptRequest } from '@gridsay/core';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { fakeGrid } from './fake-grid';
+import { createPromptResolver } from './index';
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+const readme = read('../README.md');
+const squash = (text: string) => text.replace(/\s+/g, ' ');
+
+const ANSWER: PromptData = {
+  conversationId: 'c1',
+  select: -1,
+  filters: [{ column: 'country', operator: 'is', value: 'Germany' }],
+  aggregation: {},
+  sorting: [],
+  grouping: [],
+  pivoting: {},
+  chart: null,
+};
+
+describe('the usage sample, run against a mocked server', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const usage = readme.match(/```tsx\n([\s\S]*?)```/)?.[1] ?? '';
+  const call =
+    usage.match(
+      /useMemo\(\s*\(\) => (createPromptResolver\(\{[^}]*\}\)),\s*\[apiRef\],?\s*\)/,
+    )?.[1] ?? '';
+
+  /** Builds `onPrompt` as the sample does, asks once, and returns what the grid gets and what went out. */
+  async function ask(expression: string, reply: Response) {
+    const upstream = vi.fn(async (..._: [string, RequestInit]) => reply);
+    vi.stubGlobal('fetch', upstream);
+    const { api } = fakeGrid();
+    const build = new Function('createPromptResolver', 'apiRef', `return ${expression};`);
+    const onPrompt = build(createPromptResolver, { current: api }) as ReturnType<
+      typeof createPromptResolver
+    >;
+    const result = await onPrompt('orders from Germany', '[]').then(
+      (value) => ({ applied: value as PromptData }),
+      (error: Error) => ({ shown: error.message }),
+    );
+    const [url, init] = upstream.mock.calls[0] ?? [];
+    return { ...result, url, body: JSON.parse(String(init?.body)) as PromptRequest };
+  }
+
+  test('the sample is in the README and gives the grid both apiRef and onPrompt', () => {
+    expect(call).toContain('createPromptResolver(');
+    expect(usage).toContain('apiRef={apiRef}');
+    expect(usage).toContain('onPrompt={onPrompt}');
+    // The CLI prints the same sample, so this run covers it too.
+    const cli = read('../../cli/src/project/tables.ts').match(
+      /code: `(import \{ createPromptResolver \}[\s\S]*?)`,/,
+    )?.[1];
+    expect(cli?.trim()).toBe(usage.trim());
+  });
+
+  test('the grid gets the answer, and the server gets the question and the grid', async () => {
+    const result = await ask(call, Response.json({ ok: true, data: ANSWER }, { status: 201 }));
+    expect(result.url).toBe('/api/ai-assistant');
+    expect(readme).toContain('`/api/ai-assistant` is your server route');
+    expect(result.body.query).toBe('orders from Germany');
+    expect(result.body.grid?.state).toEqual({});
+    expect(result).toMatchObject({ applied: ANSWER });
+  });
+
+  test('a refusal shows the server sentence in the panel', async () => {
+    const refusal = { ok: false, code: 'query_not_understood', message: "I can't delete rows." };
+    const result = await ask(call, Response.json(refusal, { status: 422 }));
+    expect(result).toMatchObject({ shown: "I can't delete rows." });
+  });
+
+  test('the check catches a sample that leaves out apiRef', async () => {
+    const mutated = call.replace(/,\s*apiRef\s*\}/, ' }');
+    expect(mutated).not.toBe(call);
+    const result = await ask(mutated, Response.json({ ok: true, data: ANSWER }, { status: 201 }));
+    expect(result.body.grid).toBeUndefined();
+  });
+});
+
+describe('what the README must say', () => {
+  test('what leaves the browser, and that the helper sends no rows', () => {
+    const text = squash(readme);
+    expect(text).toContain(
+      "Example values go only if you turn on the grid's `allowAiAssistantDataSampling` (the grid then picks values from random rows) or write `examples` on a column;",
+    );
+    expect(text).toContain('the filters (with the values typed or picked in them)');
+    expect(text).toContain('The helper sends no rows, row ids or selection of its own.');
+  });
+
+  test('MUI X is a compatible third-party table, with its tested version and licence', () => {
+    const text = squash(readme);
+    expect(text).toContain(
+      "MUI X Data Grid Premium is MUI's commercial product, not part of Gridsay's service.",
+    );
+    expect(text).toContain('tested with 9.18.0');
+    expect(text).toContain('You need your own MUI X Premium licence');
+    const { devDependencies, peerDependencies } = JSON.parse(read('../package.json'));
+    expect(devDependencies['@mui/x-data-grid-premium']).toBe('9.18.0');
+    expect(peerDependencies['@mui/x-data-grid-premium']).toBe('^9.18.0');
+  });
+
+  test('a refused answer: the grid has no rollback, and the README promises none', () => {
+    const text = squash(readme);
+    expect(text).toContain('It has no rollback: if it throws partway, the parts before stay');
+    expect(text).toContain('Nothing undoes an answer');
+  });
+
+  test('the versioning rule: codes are the contract, majors only for breaks', () => {
+    const text = squash(readme);
+    for (const sentence of [
+      '`@gridsay/mui-x-data-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly.',
+      '**Codes are the contract; sentences are not.** Match on `error.code`. The sentences (`error.message`, and the exported `INVALID_ANSWER`, `CONNECTION_FAILED` and the others) are for people and may be reworded in a minor.',
+      '**A major** for anything that breaks what this package exports, whether the change is here or in `@gridsay/core`: a removed or changed export, type, option or error code, or a new required method or prop on what it accepts from the grid (`apiRef`).',
+      '**A minor** for what only adds: a new optional field on `GridsayError` or on an answer, a new option, a new error code.',
+    ]) {
+      expect(text).toContain(sentence);
+    }
+    expect(text).not.toMatch(/messages may change|may change before 1\.0/);
+  });
+
+  test('the packed package.json pins @gridsay/core to its exact version', () => {
+    const dir = mkdtempSync(`${tmpdir()}/mui-x-pack-`);
+    const pack = spawnSync('pnpm', ['pack', '--pack-destination', dir], {
+      cwd: new URL('..', import.meta.url),
+      encoding: 'utf8',
+    });
+    expect(pack.status, pack.stderr).toBe(0);
+    const tarball = readdirSync(dir).find((name) => name.endsWith('.tgz')) ?? '';
+    const untar = spawnSync('tar', [
+      '-xzf',
+      `${dir}/${tarball}`,
+      '-C',
+      dir,
+      'package/package.json',
+    ]);
+    expect(untar.status).toBe(0);
+    const packed = JSON.parse(readFileSync(`${dir}/package/package.json`, 'utf8'));
+    const { version } = JSON.parse(read('../../core/package.json')) as { version: string };
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(packed.dependencies).toEqual({ '@gridsay/core': version });
+  }, 30_000);
+});

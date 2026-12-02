@@ -8,8 +8,26 @@ current view with each question, and checks every answer before the grid applies
 npm install @gridsay/mui-x-data-grid
 ```
 
-Peer dependency: `@mui/x-data-grid-premium` 9.18 or a later 9.x release (`^9.18.0`); other major
-versions are not tested. Data Grid Premium is a commercial MUI package: you need your own MUI X licence, and the grid shows MUI's watermark without one.
+MUI X Data Grid Premium is MUI's commercial product, not part of Gridsay's service. This helper is
+compatible with it: peer dependency `@mui/x-data-grid-premium` 9.18 or a later 9.x release
+(`^9.18.0`), tested with 9.18.0; other major versions are not tested. You need your own MUI X
+Premium licence; without one, MUI shows its watermark.
+
+## What leaves the browser
+
+With every question, the resolver posts to your `url`:
+
+- the question and the conversation id;
+- the column context the grid builds: each column's field, description, type and filter
+  operators, and the columns the grid derives for pivoting. Example values go only if you turn on
+  the grid's `allowAiAssistantDataSampling` (the grid then picks values from random rows) or write
+  `examples` on a column;
+- with `apiRef`, the grid as it is now: the features you switched off, per-column limits, the
+  values and labels of singleSelect options, and the filters (with the values typed or picked in
+  them), sorting, grouping, aggregation and pivot;
+- `additionalContext`, `privateMode` and `referenceId`, when you set them.
+
+The helper sends no rows, row ids or selection of its own.
 
 ## Usage
 
@@ -55,14 +73,16 @@ from the browser, pass that URL with a `publishableKey` and `getToken`; see
 The resolver rejects with a `GridsayError`; the grid shows its `message` to your user as it is.
 To log why, wrap the resolver and read the error's `code`, `status`, `retryAfter` and `detail`.
 `code` is the gateway's (such as `quota_exceeded` or `rate_limited`) or one of the helper's own,
-below. Compare codes, never messages: the messages may change.
+below. Compare codes, never messages: the messages may be reworded in a minor release. A code
+the helper does not know, such as one the gateway adds later, arrives as it is, with the
+gateway's `status` and sentence.
 
 The helper's own failures, each code exported as `<NAME>_CODE` beside its sentence:
 
 | `code` | Sentence | When |
 |---|---|---|
 | `unauthenticated_user` | `UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route's own sentence) | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. |
-| `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw. The user sees this sentence, never the text of what it threw; the original is in `cause`. |
+| `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw, or the grid or a column function (such as `getOptionLabel`) threw while the helper read the grid or prepared the answer. The user sees this sentence, never the text of what was thrown; the original is in `cause`. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. |
@@ -86,7 +106,16 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - **Leaving pivot mode** no longer brings back the grouping and aggregation from before the pivot.
 - **A chart follow-up** keeps the aggregation it asked for.
 - **One prompt at a time.** A prompt sent while another is running waits for it, so a follow-up
-  always builds on the previous answer.
+  always builds on the previous answer. A failed prompt does not block the next one.
+
+## When the grid refuses an answer
+
+The grid applies an answer itself, after the resolver returns it, one part after another (in
+9.18: filters, pivot, grouping, aggregation, sorting, chart, selection). It has no rollback: if it throws partway, the parts
+before stay, and the panel shows the grid's own error text. The helper's own steps come around
+that: it leaves pivot mode before returning an answer without a pivot, and selects the top rows a
+moment after the grid applies it, so pivot mode can already be off, and rows can still be selected,
+when the grid refuses the rest. Nothing undoes an answer; ask again or change the grid by hand.
 
 ## Limits
 
@@ -106,11 +135,24 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - Requests use the browser's default credentials mode (cookies only for the same origin). Put a
   cross-origin route's credentials in `headers` or `getToken`.
 
-## Status
+## Versioning
 
-0.1.0. Where this stands:
-[gridsay.com/features#status](https://gridsay.com/features#status). The API may change before 1.0.
-ESM only, no runtime dependencies besides `@gridsay/core`.
+`@gridsay/mui-x-data-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly.
+
+- **Codes are the contract; sentences are not.** Match on `error.code`. The sentences
+  (`error.message`, and the exported `INVALID_ANSWER`, `CONNECTION_FAILED` and the others) are for
+  people and may be reworded in a minor.
+- **A major** for anything that breaks what this package exports, whether the change is here or in
+  `@gridsay/core`: a removed or changed export, type, option or error code, or a new required
+  method or prop on what it accepts from the grid (`apiRef`).
+- **A minor** for what only adds: a new optional field on `GridsayError` or on an answer, a new
+  option, a new error code.
+
+`PromptResolver` is the type of the grid's own `onPrompt` prop, so it follows the
+`@mui/x-data-grid-premium` you install.
+
+Where this stands: [gridsay.com/features#status](https://gridsay.com/features#status). ESM only,
+no runtime dependencies besides `@gridsay/core`.
 
 Example: [`examples/mui-x-data-grid`](https://github.com/gridsay/gridsay/tree/main/examples/mui-x-data-grid).
 
