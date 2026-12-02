@@ -11,54 +11,81 @@ const real = (target: string) => realpathSync.native(target);
 
 /**
  * The folders a command run in `cwd` must not take programs from: the folder itself and every
- * folder above it that holds a `.git` or a `package.json`, a project or repository someone else
- * may have written.
+ * folder above it, below the home folder, that holds a `.git` or a `package.json`: a project or
+ * repository someone else may have written. The home folder and above never count for those
+ * files: a project cannot create them there, and whoever can could already edit the shell profile.
  */
-export function untrustedRoots(cwd: string): string[] {
+export function untrustedRoots(cwd: string, home: string): string[] {
   const start = real(cwd);
+  let top: string;
+  try {
+    top = real(home);
+  } catch {
+    top = home;
+  }
   const roots = [start];
   for (let current = start; path.dirname(current) !== current; current = path.dirname(current)) {
     const parent = path.dirname(current);
+    if (isInside(parent, top)) break;
     if (existsSync(path.join(parent, '.git')) || existsSync(path.join(parent, 'package.json')))
       roots.push(parent);
   }
   return roots;
 }
 
+/** A program found on PATH but not run, and why. */
+export type Skipped = { file: string; because: string };
+
 /**
  * A program from PATH: only absolute entries whose real path is outside `untrusted` and has no
  * `node_modules` folder in it (npx and package scripts put every parent's node_modules/.bin on
- * PATH). Returns the path as found on PATH, so a shim that decides by its own name still works;
- * the real path is used only to decide trust. Null when none qualifies.
+ * PATH). `file` is the path as found on PATH, so a shim that decides by its own name still works;
+ * the real path is used only to decide trust. `skipped` lists the ones found and not trusted.
  */
+export function lookupProgram(
+  name: string,
+  env: Record<string, string | undefined>,
+  platform: NodeJS.Platform,
+  untrusted: readonly string[],
+): { file: string | null; skipped: Skipped[] } {
+  const windows = platform === 'win32';
+  const paths = windows ? path.win32 : path.posix;
+  const value = Object.entries(env).find(([key]) =>
+    (windows ? /^path$/i : /^PATH$/).test(key),
+  )?.[1];
+  const distrust = (target: string) => {
+    if (target.split(/[\\/]/).includes('node_modules')) return 'it is inside a node_modules folder';
+    const root = untrusted.find((candidate) => isInside(candidate, target));
+    return root ? `it is inside ${root}, a project or repository folder` : null;
+  };
+  const skipped: Skipped[] = [];
+  for (const entry of (value ?? '').split(windows ? ';' : ':')) {
+    if (!entry || !paths.isAbsolute(entry)) continue;
+    const file = paths.join(entry, windows ? `${name}.exe` : name);
+    try {
+      const target = real(file);
+      if (!statSync(target).isFile()) continue;
+      if (!windows) accessSync(file, constants.X_OK);
+      const because = distrust(real(entry)) ?? distrust(target);
+      if (because) {
+        skipped.push({ file, because });
+        continue;
+      }
+      return { file, skipped };
+    } catch {
+      // Not there, or not runnable: try the next entry.
+    }
+  }
+  return { file: null, skipped };
+}
+
 export function findProgram(
   name: string,
   env: Record<string, string | undefined>,
   platform: NodeJS.Platform,
   untrusted: readonly string[],
 ): string | null {
-  const windows = platform === 'win32';
-  const paths = windows ? path.win32 : path.posix;
-  const value = Object.entries(env).find(([key]) =>
-    (windows ? /^path$/i : /^PATH$/).test(key),
-  )?.[1];
-  const trusted = (target: string) =>
-    !untrusted.some((root) => isInside(root, target)) &&
-    !target.split(/[\\/]/).includes('node_modules');
-  for (const entry of (value ?? '').split(windows ? ';' : ':')) {
-    if (!entry || !paths.isAbsolute(entry)) continue;
-    try {
-      if (!trusted(real(entry))) continue;
-      const file = paths.join(entry, windows ? `${name}.exe` : name);
-      const target = real(file);
-      if (!trusted(target) || !statSync(target).isFile()) continue;
-      if (!windows) accessSync(file, constants.X_OK);
-      return file;
-    } catch {
-      // Not there, or not runnable: try the next entry.
-    }
-  }
-  return null;
+  return lookupProgram(name, env, platform, untrusted).file;
 }
 
 /**

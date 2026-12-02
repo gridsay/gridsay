@@ -155,6 +155,9 @@ function gatewayOrigin(api: Api, value: string): string {
   return url.origin;
 }
 
+/** Failures after which the server may still have created the key. */
+const UNANSWERED = new Set(['network', 'timeout', 'api_unavailable']);
+
 /** A created key is written only if it is exactly what a key looks like: one line, no spaces. */
 const KEY_FORMAT = /^sk_gs_[A-Za-z0-9_-]{16,256}$/;
 
@@ -224,7 +227,7 @@ export async function init(tools: Tools, rawFlags: InitFlags) {
   const writesEnv = variables.GRIDSAY_URL !== 'keep' || variables.GRIDSAY_SECRET_KEY !== 'keep';
   const ignore = await ignoreStatus(ctx, root, envFile.relative);
   if (ignore.kind === 'failed') {
-    if (writesEnv) throw refuseGitFailed(envFile.relative);
+    if (writesEnv) throw refuseGitFailed(envFile.relative, ignore.skipped);
     notes.push(
       `git could not be run, so init could not check that ${envFile.relative} is ignored.`,
     );
@@ -340,19 +343,32 @@ export async function init(tools: Tools, rawFlags: InitFlags) {
       notes.push(`This organization's gateway does not answer ${table.name} questions yet.`);
     let created: CliCreatedKey | null = null;
     if (variables.GRIDSAY_SECRET_KEY !== 'keep') {
-      created = await withSession(store, session, (token) =>
-        api.call(
-          {
-            method: 'POST',
-            path: '/api/cli/keys',
-            token,
-            body: { name: keyName, tier: flags.tier },
-          },
-          cliCreatedKeySchema,
-        ),
-      );
-      printer.protect(created.key);
       const orphan = ` The key "${keyName}" was created but not saved: delete it at ${api.site}/app/keys.`;
+      try {
+        created = await withSession(store, session, (token) =>
+          api.call(
+            {
+              method: 'POST',
+              path: '/api/cli/keys',
+              token,
+              body: { name: keyName, tier: flags.tier },
+            },
+            cliCreatedKeySchema,
+          ),
+        );
+      } catch (error) {
+        // A key that exists, or may, is never left behind unannounced.
+        if (error instanceof CliError && error.answeredOk)
+          throw new CliError(error.code, `${error.message}${orphan}`, error.extra);
+        if (error instanceof CliError && UNANSWERED.has(error.code))
+          throw new CliError(
+            error.code,
+            `${error.message} The key "${keyName}" may have been created: look for it at ${api.site}/app/keys and delete it if it is there.`,
+            error.extra,
+          );
+        throw error;
+      }
+      printer.protect(created.key);
       if (!KEY_FORMAT.test(created.key))
         throw new CliError(
           'invalid_response',

@@ -63,7 +63,12 @@ export function runCommand(
 }
 
 function openUrl(url: string) {
-  const command = opener(process.platform, url, process.env, untrustedRoots(process.cwd()));
+  const command = opener(
+    process.platform,
+    url,
+    process.env,
+    untrustedRoots(process.cwd(), os.homedir()),
+  );
   if (!command) return;
   try {
     // Started from outside the project, so nothing there is looked up or loaded.

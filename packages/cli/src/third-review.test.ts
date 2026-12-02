@@ -136,7 +136,7 @@ describe('3. no program comes from a folder the project or its surroundings cont
       'git',
       { PATH: `${path.join(monorepo, 'tools')}:/usr/bin` },
       'darwin',
-      untrustedRoots(root),
+      untrustedRoots(root, harness.home),
     );
     expect(found).toBe('/usr/bin/git');
   });

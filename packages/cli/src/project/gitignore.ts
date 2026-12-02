@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Context } from '../context';
 import { CliError } from '../errors';
 import { repositoryRoot } from '../paths';
-import { findProgram, untrustedRoots } from '../programs';
+import { lookupProgram, type Skipped, untrustedRoots } from '../programs';
 import { appendToFile, destination } from '../safe-fs';
 
 export type IgnoreStatus =
@@ -13,7 +13,7 @@ export type IgnoreStatus =
   /** Not in a git repository: .gitignore read by the tool itself. */
   | { kind: 'none'; ignored: boolean; tracked: false }
   /** In a git repository, but git could not be run or failed: nothing is known. */
-  | { kind: 'failed'; ignored: false; tracked: false };
+  | { kind: 'failed'; ignored: false; tracked: false; skipped: Skipped[] };
 
 /**
  * Runs git found outside the project and its repository. A bare repository is used only when
@@ -21,25 +21,32 @@ export type IgnoreStatus =
  * a program the repository's config names, is off.
  */
 function gitRunner(ctx: Context, root: string, repository: string) {
-  const program = findProgram('git', ctx.env, ctx.platform, untrustedRoots(root));
-  if (!program) return null;
+  const { file: program, skipped } = lookupProgram(
+    'git',
+    ctx.env,
+    ctx.platform,
+    untrustedRoots(root, ctx.homedir),
+  );
+  if (!program) return { run: null, skipped };
   // Told which repository to use, git does not search: a layout planted on the way up is never
   // read, whatever git's version.
   const location = [`--git-dir=${path.join(repository, '.git')}`, `--work-tree=${repository}`];
-  return (args: string[]) =>
+  const run = (args: string[]) =>
     ctx.run(
       program,
       [...location, '-c', 'safe.bareRepository=explicit', '-c', 'core.fsmonitor=false', ...args],
       { cwd: root, timeoutMs: 15_000 },
     );
+  return { run, skipped };
 }
 
 /** A small reading of .gitignore for projects outside git: plain names and `*` globs. */
 function ignoredByFile(text: string, file: string): boolean {
   let ignored = false;
   for (const raw of text.split(/\r?\n/)) {
-    // git keeps leading spaces as part of the pattern; only trailing ones are dropped.
-    const line = raw.trimEnd();
+    // git keeps leading spaces, tabs and other spaces as part of the pattern; it drops only
+    // trailing ASCII spaces.
+    const line = raw.replace(/ +$/, '');
     if (line === '' || line.startsWith('#')) continue;
     const negated = line.startsWith('!');
     // A rule ending in a slash matches folders only, never a file.
@@ -70,8 +77,8 @@ export async function ignoreStatus(
     const text = gitignore.exists ? await readFile(gitignore.real, 'utf8') : '';
     return { kind: 'none', ignored: ignoredByFile(text, file), tracked: false };
   }
-  const failed = { kind: 'failed', ignored: false, tracked: false } as const;
-  const git = gitRunner(ctx, root, repository);
+  const { run: git, skipped } = gitRunner(ctx, root, repository);
+  const failed = { kind: 'failed', ignored: false, tracked: false, skipped } as const;
   if (!git) return failed;
   // git must be answering for the repository the tool found, and no other.
   const top = await git(['rev-parse', '--show-toplevel']);
@@ -91,10 +98,13 @@ function sameFolder(reported: string, expected: string): boolean {
   }
 }
 
-export function refuseGitFailed(file: string): CliError {
+export function refuseGitFailed(file: string, skipped: readonly Skipped[] = []): CliError {
+  const first = skipped[0];
   return new CliError(
     'git_unavailable',
-    `This project is in a git repository, but git could not be run from outside the project, or answered for another repository, so init cannot check that ${file} stays out of commits. Install git, check the repository, then run init again.`,
+    first
+      ? `This project is in a git repository, but the only git on PATH, ${first.file}, was not run: ${first.because}. Put a git outside it first on PATH (such as /usr/bin/git), then run init again.`
+      : `This project is in a git repository, but git could not be run from outside the project, or answered for another repository, so init cannot check that ${file} stays out of commits. Install git, check the repository, then run init again.`,
   );
 }
 
@@ -112,7 +122,7 @@ export async function addToGitignore(ctx: Context, root: string, file: string, l
   const separator = text === '' || text.endsWith('\n') ? '' : '\n';
   await appendToFile(root, gitignore, `${separator}${line}\n`);
   const after = await ignoreStatus(ctx, root, file);
-  if (after.kind === 'failed') throw refuseGitFailed(file);
+  if (after.kind === 'failed') throw refuseGitFailed(file, after.skipped);
   if (!after.ignored)
     throw new CliError(
       'env_not_ignored',

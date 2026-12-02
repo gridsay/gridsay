@@ -39,12 +39,20 @@ export type ErrorExtra = Pick<ErrorOutput, 'retryAfter' | 'pending' | 'external'
 export class CliError extends Error {
   readonly code: CliErrorCode;
   readonly extra: ErrorExtra;
+  /** The server answered with success, but the answer could not be used. */
+  readonly answeredOk: boolean;
 
-  constructor(code: CliErrorCode, message: string, extra: ErrorExtra = {}) {
+  constructor(
+    code: CliErrorCode,
+    message: string,
+    extra: ErrorExtra = {},
+    options: { answeredOk?: boolean } = {},
+  ) {
     super(message);
     this.name = 'CliError';
     this.code = code;
     this.extra = extra;
+    this.answeredOk = options.answeredOk ?? false;
   }
 
   get exitCode(): number {

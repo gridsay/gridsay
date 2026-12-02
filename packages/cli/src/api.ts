@@ -91,6 +91,8 @@ export function createApi(ctx: Context, site: string) {
       throw new CliError(
         'invalid_response',
         `${host} answered in a form this version of @gridsay/cli does not understand. Update it and try again.`,
+        {},
+        { answeredOk: true },
       );
     }
     const failure = errorResponseSchema.safeParse(body);

@@ -6,12 +6,16 @@ it, adds the server route for your table, and tells you (or your coding agent) w
 command that installs the table's package, and the change to make in your grid component.
 
 > **Not published yet.** Until it is on npm, run it from this repository:
-> `pnpm --filter @gridsay/cli build`, then `node packages/cli/dist/cli.js`.
+> `pnpm --filter @gridsay/cli build`, then `node -- packages/cli/dist/cli.js`.
 
 Node.js 20 or later. The `gridsay` command starts Node with `--`, so Node never reads options
 such as `--env-file` from the tool's own arguments. That uses `env -S`: macOS, and Linux with GNU
 coreutils 8.30 or later (Ubuntu 20.04 and later); BusyBox's `env` (Alpine) lacks it. Run the
-`gridsay` command, not `node …/cli.js`, which would let Node read those options again.
+`gridsay` command, or `node -- …/cli.js`, never `node …/cli.js`.
+
+Never pass `--env-file` to it: the tool has no such option (its env file option is `--env`), and
+a launcher that is itself a Node program, such as `npx` or `pnpm exec`, reads `--env-file` in its
+own process before the tool starts, loading that file's variables (`NODE_OPTIONS` included).
 
 ## The three commands
 

@@ -27,6 +27,7 @@ Usage: gridsay <command> [flags]
 
 Flags for every command:
   --json    Print exactly one JSON object on stdout (schema: @gridsay/cli/output.schema.json).
+            --help and --version print text, with or without --json.
   --debug   Show stack traces on unexpected errors.
 
 The secret key is never printed, and the tool never runs your package manager.
