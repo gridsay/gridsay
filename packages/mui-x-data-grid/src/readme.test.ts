@@ -108,6 +108,15 @@ describe('what the README must say', () => {
     const text = squash(readme);
     expect(text).toContain('It has no rollback: if it throws partway, the parts before stay');
     expect(text).toContain('Nothing undoes an answer');
+    expect(text).toContain(
+      "the panel shows the grid's own error text, not one of this helper's sentences",
+    );
+    expect(text).toContain(
+      'It runs after the panel has shown the answer as applied, so its error cannot be shown there',
+    );
+    expect(text).toContain('the helper does nothing more to that grid');
+    expect(text).toContain('it refuses before sending anything, with `unexpected_error`');
+    expect(text).not.toContain('treats every feature as switched on');
   });
 
   test('the versioning rule: codes are the contract, majors only for breaks', () => {
@@ -120,7 +129,10 @@ describe('what the README must say', () => {
     ]) {
       expect(text).toContain(sentence);
     }
-    expect(text).not.toMatch(/messages may change|may change before 1\.0/);
+    expect(text).toContain(
+      'Where the promise ends: the helper is tested with `@mui/x-data-grid-premium` 9.18.0. A later grid release that changes its own `onPrompt` contract or the properties the helper reads is outside this guarantee until a helper release names it as tested',
+    );
+    expect(text).not.toMatch(/messages may change|may change before 1\.0|follows the `@mui/);
   });
 
   test('the packed package.json pins @gridsay/core to its exact version', () => {

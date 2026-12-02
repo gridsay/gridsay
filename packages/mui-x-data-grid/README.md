@@ -82,7 +82,7 @@ The helper's own failures, each code exported as `<NAME>_CODE` beside its senten
 | `code` | Sentence | When |
 |---|---|---|
 | `unauthenticated_user` | `UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route's own sentence) | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. |
-| `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw, or the grid or a column function (such as `getOptionLabel`) threw while the helper read the grid or prepared the answer. The user sees this sentence, never the text of what was thrown; the original is in `cause`. |
+| `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw, or the grid or a column function (such as `getOptionLabel`) threw while the helper read the grid or prepared the answer; the original is in `cause`. Or the grid is a version whose internal props the helper cannot read: `detail` names the tested version. The user sees this sentence, never the text of what was thrown. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. |
@@ -108,21 +108,31 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - **One prompt at a time.** A prompt sent while another is running waits for it, so a follow-up
   always builds on the previous answer. A failed prompt does not block the next one.
 
-## When the grid refuses an answer
+## When something goes wrong after the answer arrives
 
-The grid applies an answer itself, after the resolver returns it, one part after another (in
-9.18: filters, pivot, grouping, aggregation, sorting, chart, selection). It has no rollback: if it throws partway, the parts
-before stay, and the panel shows the grid's own error text. The helper's own steps come around
-that: it leaves pivot mode before returning an answer without a pivot, and selects the top rows a
-moment after the grid applies it, so pivot mode can already be off, and rows can still be selected,
-when the grid refuses the rest. Nothing undoes an answer; ask again or change the grid by hand.
+- **The grid refuses part of an answer.** The grid applies an answer itself, after the resolver
+  returns it, one part after another (in 9.18: filters, pivot, grouping, aggregation, sorting,
+  chart, selection). It has no rollback: if it throws partway, the parts before stay, and the
+  panel shows the grid's own error text, not one of this helper's sentences. The helper's own
+  steps come around that: it leaves pivot mode before returning an answer without a pivot, and
+  selects the top rows a moment after, so pivot mode can already be off, and the top rows can
+  still be selected, when the grid refuses the rest. Nothing undoes an answer; ask again or change
+  the grid by hand.
+- **The delayed top-rows selection fails.** It runs after the panel has shown the answer as
+  applied, so its error cannot be shown there; the rows are simply not selected.
+- **The grid is unmounted while a question is out.** Once `apiRef` no longer points at the grid
+  the question was asked on, the helper does nothing more to that grid: it does not leave pivot
+  mode or select rows, and resolves with the answer.
+- **The grid is a version the helper was not tested with.** If the grid's internal props the
+  helper reads are not there, it refuses before sending anything, with `unexpected_error`; `detail`
+  names the tested version and says to update the helper or pin the grid.
 
 ## Limits
 
 - Grid-wide switches (`disable…`, `rowSelection`, `rowGroupingColumnMode`, `dataSource`) are not
   in the grid's public API. The helper reads them from the grid's internal props, tested with
-  `@mui/x-data-grid-premium` 9.18. If a later version moves them, the helper treats every feature
-  as switched on.
+  `@mui/x-data-grid-premium` 9.18.0. If a later version moves them, the helper refuses with
+  `unexpected_error` rather than guess.
 - With a data source, top N selects at most the rows of the loaded page.
 - In single grouping-column mode, all group levels share one sort direction: the first grouped
   column in the sort decides it.
@@ -148,8 +158,11 @@ when the grid refuses the rest. Nothing undoes an answer; ask again or change th
 - **A minor** for what only adds: a new optional field on `GridsayError` or on an answer, a new
   option, a new error code.
 
-`PromptResolver` is the type of the grid's own `onPrompt` prop, so it follows the
-`@mui/x-data-grid-premium` you install.
+Where the promise ends: the helper is tested with `@mui/x-data-grid-premium` 9.18.0. A later grid
+release that changes its own `onPrompt` contract or the properties the helper reads is outside this
+guarantee until a helper release names it as tested; until then the helper refuses with
+`unexpected_error` rather than misbehave. Its own types (`PromptResolver`, what `apiRef` accepts)
+are declared in this package and do not change with the grid.
 
 Where this stands: [gridsay.com/features#status](https://gridsay.com/features#status). ESM only,
 no runtime dependencies besides `@gridsay/core`.
