@@ -1,6 +1,7 @@
 import type { PromptData, PromptRequest } from '@gridsay/core';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fakeGrid } from './fake-grid';
+import type { GridApi } from './grid';
 import * as api from './index';
 import {
   CONNECTION_FAILED,
@@ -494,6 +495,106 @@ describe('what the page throws never reaches the user as it is', () => {
     // The queue goes on.
     grid.api.state.pivoting.active = false;
     await expect(onPrompt('q', '[]')).resolves.toMatchObject({ conversationId: 'c1' });
+    fetch.mockRestore();
+  });
+});
+
+describe('a grid whose private props the helper cannot read', () => {
+  const rootPropsOf = (api: object) => {
+    const symbol = Object.getOwnPropertySymbols(api)[0] as symbol;
+    return (Reflect.get(api, symbol) as { rootProps: Record<string, unknown> }).rootProps;
+  };
+
+  test.each([
+    ['no private API', (api: GridApi) => ({ ...api })],
+    [
+      'a prop the tested release always has',
+      (api: GridApi) => {
+        delete rootPropsOf(api).rowGroupingColumnMode;
+        return api;
+      },
+    ],
+  ])(
+    '%s: refused with unexpected_error naming the tested version; nothing sent or changed',
+    async (_, strip) => {
+      const fetch = mockFetch();
+      const grid = fakeGrid();
+      grid.api.state.pivoting.active = true;
+      const onPrompt = resolver({ apiRef: { current: strip(grid.api) } });
+      const error = await onPrompt('q', '[]').catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(GridsayError);
+      expect(error).toMatchObject({ message: INVALID_ANSWER, code: UNEXPECTED_ERROR_CODE });
+      expect((error as GridsayError).detail).toContain(
+        'This helper release is tested with @mui/x-data-grid-premium 9.18.0: update @gridsay/mui-x-data-grid, or pin the grid to that version.',
+      );
+      expect(sent).toHaveLength(0);
+      expect(grid.grid.pivotChanges).toEqual([]);
+      fetch.mockRestore();
+    },
+  );
+
+  test('with the props there, the grid is read and the answer adapted to its grouping mode', async () => {
+    const fetch = mockFetch();
+    const grid = fakeGrid({ rowGroupingColumnMode: 'multiple' });
+    reply = () =>
+      json({
+        ok: true,
+        data: answer({
+          grouping: [{ column: 'country' }],
+          sorting: [{ column: 'country', direction: 'desc' }],
+        }),
+      });
+    const result = await resolver({ apiRef: { current: grid.api } })('q', '[]');
+    expect(bodyOf().grid).toBeDefined();
+    expect(result.sorting).toEqual([
+      { column: '__row_group_by_columns_group_country__', direction: 'desc' },
+    ]);
+    fetch.mockRestore();
+  });
+});
+
+describe('a grid unmounted while a question is out', () => {
+  test('is not touched: no leaving pivot mode, no selection, and the answer still resolves', async () => {
+    const fetch = mockFetch();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    reply = async () => {
+      await gate;
+      return json({ ok: true, data: answer({ select: 2 }) });
+    };
+    const grid = fakeGrid();
+    grid.grid.ids = ['a', 'b', 'c'];
+    grid.api.state.pivoting.active = true;
+    const apiRef: { current: GridApi | null } = { current: grid.api };
+    const asked = resolver({ apiRef })('q', '[]');
+    await ticks();
+    apiRef.current = null;
+    release();
+    await expect(asked).resolves.toMatchObject({ conversationId: 'c1' });
+    await ticks();
+    expect(grid.grid.pivotChanges).toEqual([]);
+    expect(grid.grid.selected).toBeUndefined();
+    fetch.mockRestore();
+  });
+
+  test('after the answer is back, the delayed selection is skipped', async () => {
+    const fetch = mockFetch();
+    reply = () => json({ ok: true, data: answer({ select: 2 }) });
+    const grid = fakeGrid();
+    grid.grid.ids = ['a', 'b', 'c'];
+    const apiRef: { current: GridApi | null } = { current: grid.api };
+    await resolver({ apiRef })('q', '[]');
+    apiRef.current = null;
+    await ticks();
+    expect(grid.grid.selected).toBeUndefined();
+    // Still mounted, the same answer selects.
+    const mounted = fakeGrid();
+    mounted.grid.ids = ['a', 'b', 'c'];
+    await resolver({ apiRef: { current: mounted.api } })('q', '[]');
+    await ticks();
+    expect(mounted.grid.selected).toEqual(['a', 'b']);
     fetch.mockRestore();
   });
 });

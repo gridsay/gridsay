@@ -1,8 +1,15 @@
 import type { PromptData } from '@gridsay/core';
-import type { DataGridPremiumProps } from '@mui/x-data-grid-premium';
-import { adapt, type GridApi } from './grid';
+import { adapt, type GridApi, type Mounted } from './grid';
 
-export type PromptResolver = NonNullable<DataGridPremiumProps['onPrompt']>;
+/**
+ * The grid's `onPrompt`, declared here so a grid release cannot change it. A test checks it still
+ * fits the grid's own prop at the tested version.
+ */
+export type PromptResolver = (
+  prompt: string,
+  context: string,
+  conversationId?: string,
+) => Promise<PromptData>;
 
 /** An answer ready for the grid; `applied` settles once the helper's own changes are done. */
 export type Sent = { response: PromptData; applied: Promise<void> };
@@ -10,8 +17,8 @@ export type Sent = { response: PromptData; applied: Promise<void> };
 type Send = (query: string, context: string, conversationId: string | undefined) => Promise<Sent>;
 type Call = { asked?: string; received?: string };
 
-export const finish = (api: GridApi | null, data: PromptData): Promise<Sent> | Sent =>
-  api ? adapt(api, data) : { response: data, applied: Promise.resolve() };
+export const finish = (api: GridApi | null, data: PromptData, mounted: Mounted) =>
+  api && mounted() ? adapt(api, data, mounted) : { response: data, applied: Promise.resolve() };
 
 /** One prompt at a time, so a follow-up is sent after the previous answer is on the grid. */
 export function oneAtATime(send: Send): PromptResolver {

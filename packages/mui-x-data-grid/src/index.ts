@@ -65,7 +65,8 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
       throw new GridsayError(CONNECTION_FAILED, { code: CONNECTION_FAILED_CODE, cause });
     }
     const data = await readResponse(response);
-    return finish(api, data);
+    // Unmounted, or replaced, while the question was out: the helper no longer touches that grid.
+    return finish(api, data, () => apiRef?.current === api);
   }
 
   // The grid shows a rejection's message as it is: what the page throws must not reach users.

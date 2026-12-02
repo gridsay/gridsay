@@ -45,18 +45,29 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
       for (const listener of [...listeners.aggregationModelChange]) listener();
     },
     setPivotActive: (active) => {
-      const value = typeof active === 'function' ? active(api.state.pivoting.active) : active;
-      grid.pivotChanges.push(value);
-      api.state.pivoting.active = value;
+      grid.pivotChanges.push(active);
+      api.state.pivoting.active = active;
       // The grid restores its rows on the next render.
-      if (!value) setTimeout(grid.emitRowsSet, 5);
+      if (!active) setTimeout(grid.emitRowsSet, 5);
     },
     subscribeEvent: (event, handler) => {
       listeners[event].add(handler);
       return () => listeners[event].delete(handler);
     },
   };
-  Object.defineProperty(api, Symbol('mui.api_private'), { value: { rootProps } });
+  // The defaults @mui/x-data-grid-premium 9.18.0 fills in for every grid.
+  const defaults = {
+    disableColumnFilter: false,
+    disableColumnSorting: false,
+    disableRowGrouping: false,
+    disableAggregation: false,
+    disablePivoting: false,
+    rowSelection: true,
+    rowGroupingColumnMode: 'single',
+  };
+  Object.defineProperty(api, Symbol('mui.api_private'), {
+    value: { rootProps: { ...defaults, ...rootProps } },
+  });
   return { api, grid };
 }
 

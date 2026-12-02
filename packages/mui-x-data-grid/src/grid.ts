@@ -1,10 +1,16 @@
-import type { PromptData } from '@gridsay/core';
+import {
+  GridsayError,
+  INVALID_ANSWER,
+  type PromptData,
+  UNEXPECTED_ERROR_CODE,
+} from '@gridsay/core';
 import { isRecord } from '@gridsay/core/internal';
-import type { GridApiPremium, GridRowId, ValueOptions } from '@mui/x-data-grid-premium';
 
-type State = GridApiPremium['state'];
+// Declared here, not taken from the grid's types, so a grid release cannot change this package's API.
+type RowId = string | number;
+type ValueOption = string | number | Record<string, unknown>;
 
-/** The column properties the helper reads. Kept structural, so a second copy of the grid's types still fits. */
+/** The column properties the helper reads. */
 export type Column = {
   field: string;
   type?: string;
@@ -15,29 +21,46 @@ export type Column = {
   aggregable?: boolean;
   availableAggregationFunctions?: string[];
   filterOperators?: readonly { value: string; requiresFilterValue?: boolean }[];
-  valueOptions?: ValueOptions[] | ((params: { field: string }) => ValueOptions[]);
-  getOptionValue?: (option: ValueOptions) => unknown;
-  getOptionLabel?: (option: ValueOptions) => string;
+  valueOptions?: ValueOption[] | ((params: { field: string }) => ValueOption[]);
+  getOptionValue?: (option: ValueOption) => unknown;
+  getOptionLabel?: (option: ValueOption) => unknown;
 };
 
-/** The part of the grid API the helper reads and drives. */
-export type GridApi = Pick<
-  GridApiPremium,
-  'getSortedRowIds' | 'setRowSelectionModel' | 'setAggregationModel' | 'setPivotActive'
-> & {
+/** The part of the grid API the helper reads and drives: what `apiRef` must point to. */
+export type GridApi = {
   getAllColumns: () => Column[];
-  getRowNode: (id: GridRowId) => { type: string } | null;
+  getSortedRowIds: () => RowId[];
+  getRowNode: (id: RowId) => { type: string } | null;
+  setRowSelectionModel: (model: { type: 'include'; ids: Set<RowId> }) => void;
+  setAggregationModel: (model: Record<string, string>) => void;
+  setPivotActive: (active: boolean) => void;
   subscribeEvent: (event: 'rowsSet' | 'aggregationModelChange', handler: () => void) => () => void;
   state: {
-    filter: Pick<State['filter'], 'filteredRowsLookup'> & {
-      filterModel: Pick<State['filter']['filterModel'], 'items'> & { logicOperator?: string };
+    filter: {
+      filteredRowsLookup: Record<RowId, boolean>;
+      filterModel: {
+        items: readonly {
+          id?: string | number;
+          field: string;
+          operator: string;
+          value?: unknown;
+        }[];
+        logicOperator?: string;
+      };
     };
-    sorting: Pick<State['sorting'], 'sortModel'>;
-    rowGrouping: Pick<State['rowGrouping'], 'model'>;
-    aggregation: Pick<State['aggregation'], 'model'>;
-    pivoting: Pick<State['pivoting'], 'active' | 'model'>;
-    chartsIntegration: Pick<State['chartsIntegration'], 'activeChartId'>;
-    rows: Pick<State['rows'], 'loading'>;
+    sorting: { sortModel: readonly { field: string; sort?: 'asc' | 'desc' | null }[] };
+    rowGrouping: { model: readonly string[] };
+    aggregation: { model: Record<string, string> };
+    pivoting: {
+      active: boolean;
+      model: {
+        columns: readonly { field: string; sort?: 'asc' | 'desc'; hidden?: boolean }[];
+        rows: readonly { field: string; hidden?: boolean }[];
+        values: readonly { field: string; aggFunc: string; hidden?: boolean }[];
+      };
+    };
+    chartsIntegration: { activeChartId: string };
+    rows: { loading?: boolean };
   };
 };
 
@@ -45,14 +68,37 @@ export type GridApi = Pick<
 export const SINGLE_GROUPING_FIELD = '__row_group_by_columns_group__';
 export const groupingField = (column: string) => `__row_group_by_columns_group_${column}__`;
 
+/** The grid release this helper release is tested with, named when an untested grid is refused. */
+export const TESTED_GRID = '@mui/x-data-grid-premium 9.18.0';
+
+/** Root props the grid always fills in, with its defaults, in the tested release. */
+const SWITCHES = [
+  'disableColumnFilter',
+  'disableColumnSorting',
+  'disableRowGrouping',
+  'disableAggregation',
+  'disablePivoting',
+  'rowSelection',
+  'rowGroupingColumnMode',
+] as const;
+
 /**
  * Grid-wide props. The public API does not expose them, so they are read from the private API
- * the grid keeps on `apiRef.current`; when that is missing, every feature counts as on.
+ * the grid keeps on `apiRef.current`. When they are not there the helper refuses rather than guess.
  */
 export function readSwitches(api: object) {
   const symbol = Object.getOwnPropertySymbols(api).find((s) => s.description === 'mui.api_private');
   const privateApi: unknown = symbol && Reflect.get(api, symbol);
   const props = isRecord(privateApi) && isRecord(privateApi.rootProps) ? privateApi.rootProps : {};
+  const missing = SWITCHES.filter((key) => !(key in props));
+  if (missing.length > 0) {
+    throw new GridsayError(INVALID_ANSWER, {
+      code: UNEXPECTED_ERROR_CODE,
+      detail:
+        `This version of MUI X Data Grid Premium does not expose what @gridsay/mui-x-data-grid reads (${missing.join(', ')}). ` +
+        `This helper release is tested with ${TESTED_GRID}: update @gridsay/mui-x-data-grid, or pin the grid to that version.`,
+    });
+  }
   return {
     filtering: props.disableColumnFilter !== true,
     sorting: props.disableColumnSorting !== true,
@@ -64,6 +110,9 @@ export function readSwitches(api: object) {
     dataSource: props.dataSource != null,
   };
 }
+
+/** False once `apiRef` no longer points at the grid the question was asked on: it is left alone. */
+export type Mounted = () => boolean;
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -107,10 +156,10 @@ const sameAggregation = (a: Record<string, string>, b: Record<string, string>) =
   Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
 
 /** The charts integration writes back a stale aggregation model a render after a chart update. */
-function keepAggregation(api: GridApi, aggregation: PromptData['aggregation']) {
+function keepAggregation(api: GridApi, aggregation: PromptData['aggregation'], mounted: Mounted) {
   return new Promise<void>((resolve) => {
     const unsubscribe = api.subscribeEvent('aggregationModelChange', () => {
-      if (!sameAggregation(api.state.aggregation.model, aggregation)) {
+      if (mounted() && !sameAggregation(api.state.aggregation.model, aggregation)) {
         api.setAggregationModel(aggregation);
       }
     });
@@ -125,7 +174,7 @@ function keepAggregation(api: GridApi, aggregation: PromptData['aggregation']) {
  * Prepares a checked answer for the grid. `response` goes back to the grid, which applies it
  * synchronously; `applied` settles once the helper has finished its own changes after that.
  */
-export async function adapt(api: GridApi, data: PromptData) {
+export async function adapt(api: GridApi, data: PromptData, mounted: Mounted) {
   const on = readSwitches(api);
   const pivots = on.pivoting && 'columns' in data.pivoting;
   const response: PromptData = { ...data, select: -1 };
@@ -134,7 +183,7 @@ export async function adapt(api: GridApi, data: PromptData) {
   }
   // Leaving pivot mode restores the pre-pivot state in an effect on the next render, after the
   // grid has applied the answer. Leave first; the effect resets the rows just before restoring.
-  if (!pivots && api.state.pivoting.active) {
+  if (!pivots && api.state.pivoting.active && mounted()) {
     const restored = rowsSet(api, 1_000);
     api.setPivotActive(false);
     await restored;
@@ -145,7 +194,7 @@ export async function adapt(api: GridApi, data: PromptData) {
     data.chart && !pivots && on.aggregation && api.state.chartsIntegration.activeChartId;
 
   const applied = (async () => {
-    const kept = charted ? keepAggregation(api, data.aggregation) : undefined;
+    const kept = charted ? keepAggregation(api, data.aggregation, mounted) : undefined;
     await tick();
     if (top > 0) {
       if (on.dataSource) {
@@ -155,7 +204,7 @@ export async function adapt(api: GridApi, data: PromptData) {
           await tick();
         }
       }
-      selectTop(api, top);
+      if (mounted()) selectTop(api, top);
     }
     await kept;
   })();
