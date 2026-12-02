@@ -1,5 +1,6 @@
 import type { PromptData } from '@gridsay/core';
-import { adapt, type GridApi, type Mounted, type Report, type Switches } from './grid';
+import type { Grid, Switches } from './boundary';
+import { adapt, type GridApi } from './grid';
 
 /**
  * The grid's `onPrompt`, declared here so a grid release cannot change it. A test checks it still
@@ -22,16 +23,8 @@ type Send = (
 ) => Promise<Sent>;
 type Call = { asked?: string; received?: string };
 
-export const finish = (
-  api: GridApi | null,
-  data: PromptData,
-  mounted: Mounted,
-  on: Switches | undefined,
-  report: Report,
-) =>
-  api && mounted()
-    ? adapt(api, data, mounted, on, report)
-    : { response: data, applied: Promise.resolve() };
+export const finish = (grid: Grid | null, data: PromptData, on: Switches | undefined) =>
+  grid?.mounted() ? adapt(grid, data, on) : { response: data, applied: Promise.resolve() };
 
 type Line = { api: GridApi | null; queue: Promise<unknown>; pending?: Call };
 

@@ -9,7 +9,8 @@ import {
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
-import { type GridApi, type Report, readSwitches, type Switches, untestedGrid } from './grid';
+import { type Failure, Grid, type Switches } from './boundary';
+import { type GridApi, gridWarning } from './grid';
 import { finish, oneAtATime, type PromptResolver } from './queue';
 import { readSnapshot } from './snapshot';
 
@@ -48,14 +49,10 @@ export type PromptResolverOptions = {
 export function createPromptResolver(options: PromptResolverOptions): PromptResolver {
   const { url, apiRef } = options;
   const promptOptions = promptOptionsOf(options);
-  // One warning per resolver, printed once the first question that met an unreadable part of the
-  // grid is done, naming every part that question could not read.
+  // One warning per resolver. It belongs to the first question that met a failure of the grid,
+  // and is printed, with what was thrown, once that question has settled, whatever it ended in.
+  let holder: Failure[] | undefined;
   let warned = false;
-  const warn = (unread: string[]) => {
-    if (warned || unread.length === 0) return;
-    warned = true;
-    console.warn(untestedGrid(unread));
-  };
 
   async function send(
     query: string,
@@ -63,31 +60,39 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     conversationId: string | undefined,
     api: GridApi | null,
   ) {
-    const body: PromptRequest = { context, query, conversationId, options: promptOptions };
-    const unread: string[] = [];
-    const report = (name: string) => {
-      if (!unread.includes(name)) unread.push(name);
+    const failures: Failure[] = [];
+    const flush = () => {
+      if (holder !== failures || warned) return;
+      warned = true;
+      console.warn(gridWarning(failures.map((f) => f.member)), ...failures.map((f) => f.error));
     };
-    const switches = api ? readSwitches(api) : undefined;
-    if (api && switches) {
-      unread.push(...switches.missing);
-      body.grid = readSnapshot(api, switches.on, report);
-    }
+    const grid = api
+      ? new Grid(
+          api,
+          () => apiRef?.current === api,
+          (failure) => {
+            failures.push(failure);
+            holder ??= failures;
+          },
+        )
+      : null;
     try {
-      const sent = await ask(body, api, switches?.on, report);
-      return { ...sent, applied: sent.applied.finally(() => warn(unread)) };
+      const body: PromptRequest = { context, query, conversationId, options: promptOptions };
+      let on: Switches | undefined;
+      if (grid) {
+        const columns = grid.columns();
+        on = grid.switches();
+        body.grid = readSnapshot(grid, columns, on);
+      }
+      const sent = await ask(body, grid, on);
+      return { ...sent, applied: sent.applied.finally(flush) };
     } catch (error) {
-      warn(unread);
+      flush();
       throw error;
     }
   }
 
-  async function ask(
-    body: PromptRequest,
-    api: GridApi | null,
-    on: Switches | undefined,
-    report: Report,
-  ) {
+  async function ask(body: PromptRequest, grid: Grid | null, on: Switches | undefined) {
     const init = {
       method: 'POST',
       headers: await requestHeaders(options),
@@ -101,7 +106,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     }
     const data = await readResponse(response);
     // Unmounted, or replaced, while the question was out: the helper no longer touches that grid.
-    return finish(api, data, () => apiRef?.current === api, on, report);
+    return finish(grid, data, on);
   }
 
   // The grid shows a rejection's message as it is: what the page throws must not reach users.

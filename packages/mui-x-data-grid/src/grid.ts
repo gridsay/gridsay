@@ -1,5 +1,5 @@
 import type { PromptData } from '@gridsay/core';
-import { isRecord } from '@gridsay/core/internal';
+import type { Grid, Switches } from './boundary';
 
 // Declared here, not taken from the grid's types, so a grid release cannot change this package's API.
 type RowId = string | number;
@@ -66,81 +66,13 @@ export const groupingField = (column: string) => `__row_group_by_columns_group_$
 /** The grid release this helper release is tested with. */
 export const TESTED_GRID = '@mui/x-data-grid-premium 9.18.0';
 
-/** Root props the grid always fills in, with its defaults, in the tested release. */
-const SWITCHES = [
-  'disableColumnFilter',
-  'disableColumnSorting',
-  'disableRowGrouping',
-  'disableAggregation',
-  'disablePivoting',
-  'rowSelection',
-  'rowGroupingColumnMode',
-] as const;
-
-export type Switches = {
-  filtering: boolean;
-  sorting: boolean;
-  grouping: boolean;
-  aggregation: boolean;
-  pivoting: boolean;
-  selection: boolean;
-  multipleGroupingColumns: boolean;
-  dataSource: boolean;
-};
-
-/**
- * Grid-wide props. The public API does not expose them, so they are read from the private API
- * the grid keeps on `apiRef.current`. When they are not there, `on` is undefined: nothing is guessed.
- */
-export function readSwitches(api: object): { on: Switches | undefined; missing: string[] } {
-  const symbol = Object.getOwnPropertySymbols(api).find((s) => s.description === 'mui.api_private');
-  const privateApi: unknown = symbol && Reflect.get(api, symbol);
-  const props = isRecord(privateApi) && isRecord(privateApi.rootProps) ? privateApi.rootProps : {};
-  const missing = SWITCHES.filter((key) => !(key in props));
-  if (missing.length > 0) return { on: undefined, missing };
-  const on = {
-    filtering: props.disableColumnFilter !== true,
-    sorting: props.disableColumnSorting !== true,
-    grouping: props.disableRowGrouping !== true,
-    aggregation: props.disableAggregation !== true,
-    pivoting: props.disablePivoting !== true,
-    selection: props.rowSelection !== false,
-    multipleGroupingColumns: props.rowGroupingColumnMode === 'multiple',
-    dataSource: props.dataSource != null,
-  };
-  return { on, missing };
-}
-
-/** Called with the name of each part of the grid the helper could not read. */
-export type Report = (name: string) => void;
-
-/** Reads one optional part of the grid; when that throws, reports it and gives undefined. */
-export function attempt<T>(report: Report, name: string, read: () => T): T | undefined {
-  try {
-    return read();
-  } catch {
-    report(name);
-    return undefined;
-  }
-}
-
-/** The active chart's id, `''` for none, or undefined when it cannot be read. */
-export const readActiveChart = (api: GridApi, report: Report) =>
-  attempt(report, 'state.chartsIntegration', () => {
-    const id = api.state.chartsIntegration.activeChartId;
-    if (typeof id !== 'string') throw new TypeError('activeChartId');
-    return id;
-  });
-
-/** Printed once per resolver when part of the grid is not where the tested release keeps it. */
-export const untestedGrid = (unread: string[]) =>
-  `@gridsay/mui-x-data-grid: this version of MUI X Data Grid Premium has not been tested with this version of the helper, which is tested with ${TESTED_GRID}. ` +
-  `It could not read part of the grid (${unread.join(', ')}), so it does not guess it: until a helper release names your grid version as tested, ` +
-  `it leaves that part out of what it sends and skips its own steps that depend on it (for the grid's settings: moving a grouped column's sort to the grouping column, selecting the top rows, keeping a chart's aggregation). ` +
+/** Printed once per resolver, followed by what was thrown, when part of the grid failed. */
+export const gridWarning = (members: string[]) =>
+  `@gridsay/mui-x-data-grid: part of the grid could not be read or changed (${[...new Set(members)].join(', ')}). ` +
+  `This helper is tested with ${TESTED_GRID}: the grid may be a version it was not tested with, or a callback of yours threw (what was thrown follows). ` +
+  `The helper does not guess: until a helper release names your grid version as tested, it leaves that part out of what it sends and skips its own steps that depend on it ` +
+  `(for the grid's settings or pivot mode: moving a grouped column's sort to the grouping column, selecting the top rows, keeping a chart's aggregation). ` +
   `Questions still go ahead, and the grid applies each answer as it does by default.`;
-
-/** False once `apiRef` no longer points at the grid the question was asked on: it is left alone. */
-export type Mounted = () => boolean;
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -157,126 +89,82 @@ function sortGroups(data: PromptData, multiple: boolean): PromptData['sorting'] 
   });
 }
 
-function selectTop(api: GridApi, count: number) {
-  const ids = api
-    .getSortedRowIds()
-    .filter(
-      (id) =>
-        api.state.filter.filteredRowsLookup[id] !== false && api.getRowNode(id)?.type === 'leaf',
-    )
-    .slice(0, count);
-  api.setRowSelectionModel({ type: 'include', ids: new Set(ids) });
-}
-
-/** How often a wait checks that its grid is still mounted. */
-const DETACH_CHECK_MS = 50;
-
 /**
- * Listens to the grid until `timeout`, ending at once when the grid is detached: a detached grid
- * never fires again, and the next question, perhaps on a new grid, must not wait for it.
+ * Leaves pivot mode and waits for the grid to restore its rows. True only once the grid is seen
+ * out of pivot mode: the steps after it assume that.
  */
-function listen(
-  api: GridApi,
-  event: 'rowsSet' | 'aggregationModelChange',
-  timeout: number,
-  mounted: Mounted,
-  report: Report,
-  handler: (stop: () => void) => void,
-) {
-  return new Promise<void>((resolve) => {
-    if (!mounted()) return resolve();
-    let unsubscribe = () => {};
-    const stop = () => {
-      clearTimeout(timer);
-      clearInterval(watch);
-      unsubscribe();
-      resolve();
-    };
-    const timer = setTimeout(stop, timeout);
-    const watch = setInterval(() => {
-      if (!mounted()) stop();
-    }, DETACH_CHECK_MS);
-    const subscribed = attempt(report, `the ${event} event`, () =>
-      api.subscribeEvent(event, () => handler(stop)),
-    );
-    if (subscribed) unsubscribe = subscribed;
-    else stop();
-  });
+async function leavePivot(grid: Grid): Promise<boolean> {
+  // The grid restores the pre-pivot state in an effect on the next render, after it has applied
+  // the answer. Listen first, then leave; the effect resets the rows just before restoring.
+  const restored = grid.wait('rowsSet', 1_000);
+  // Without the listener the restore could land on the answer: leave pivot mode to the grid.
+  if (!restored.subscribed) return false;
+  if (!grid.leavePivot()) {
+    restored.cancel();
+    return false;
+  }
+  const result = await restored;
+  if (result === 'failed' || result === 'detached') return false;
+  await tick();
+  return grid.pivotActive() === false;
 }
 
-const rowsSet = (api: GridApi, timeout: number, mounted: Mounted, report: Report) =>
-  listen(api, 'rowsSet', timeout, mounted, report, (stop) => stop());
+/** Selects the top rows once they are this answer's: never rows of a page still loading. */
+async function selectWhenLoaded(grid: Grid, top: number, dataSource: boolean) {
+  if (dataSource) {
+    await tick();
+    const loading = grid.rowsLoading();
+    if (loading === undefined) return;
+    if (loading) {
+      const result = await grid.wait('rowsSet', 15_000);
+      if (result === 'failed' || result === 'detached') return;
+      await tick();
+      if (grid.rowsLoading() !== false) return;
+    }
+  }
+  grid.selectTop(top);
+}
 
 const sameAggregation = (a: Record<string, string>, b: Record<string, string>) =>
   Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => a[k] === b[k]);
 
 /** The charts integration writes back a stale aggregation model a render after a chart update. */
-const keepAggregation = (
-  api: GridApi,
-  aggregation: PromptData['aggregation'],
-  mounted: Mounted,
-  report: Report,
-) =>
-  listen(api, 'aggregationModelChange', 500, mounted, report, () => {
-    if (mounted() && !sameAggregation(api.state.aggregation.model, aggregation)) {
-      api.setAggregationModel(aggregation);
-    }
+const keepAggregation = (grid: Grid, aggregation: PromptData['aggregation']) =>
+  grid.wait('aggregationModelChange', 500, () => {
+    const model = grid.aggregationModel();
+    if (!model) return undefined;
+    if (!sameAggregation(model, aggregation) && !grid.setAggregation(aggregation)) return undefined;
+    return false;
   });
 
 /**
  * Prepares a checked answer for the grid. `response` goes back to the grid, which applies it
  * synchronously; `applied` settles once the helper has finished its own changes after that.
+ * Each step runs only on what the steps before it confirmed; the rest is left to the grid.
  */
-export async function adapt(
-  api: GridApi,
-  data: PromptData,
-  mounted: Mounted,
-  on: Switches | undefined,
-  report: Report,
-) {
+export async function adapt(grid: Grid, data: PromptData, on: Switches | undefined) {
   const pivots = (on ? on.pivoting : true) && 'columns' in data.pivoting;
-  // Leaving pivot mode restores the pre-pivot state in an effect on the next render, after the
-  // grid has applied the answer. Leave first; the effect resets the rows just before restoring.
   // Pivot mode can only be on when pivoting is, so this step needs none of the grid's settings.
-  const pivotActive = attempt(report, 'state.pivoting', () => api.state.pivoting.active);
-  if (!pivots && pivotActive === true && mounted()) {
-    const restored = rowsSet(api, 1_000, mounted, report);
-    const left = attempt(report, 'leaving pivot mode', () => {
-      api.setPivotActive(false);
-      return true;
-    });
-    // A grid that cannot leave pivot mode here gets the answer as it is; its rows wait ends alone.
-    if (left) {
-      await restored;
-      await tick();
-    }
+  let layoutKnown = true;
+  if (!pivots) {
+    const active = grid.pivotActive();
+    layoutKnown = active === false || (active === true && (await leavePivot(grid)));
   }
-  // Without the grid's settings, the steps that depend on them are skipped, not guessed. The grid
-  // is not asked to select either: it would throw for more rows than its filters leave.
-  if (!on) return { response: { ...data, select: -1 }, applied: Promise.resolve() };
+  // Without the grid's settings or a known layout, the steps that depend on them are skipped, not
+  // guessed. The grid is not asked to select either: it would throw for more rows than its
+  // filters leave.
   const response: PromptData = { ...data, select: -1 };
+  if (!on || !layoutKnown) return { response, applied: Promise.resolve() };
   if (on.grouping && !pivots && !on.dataSource && data.grouping.length > 0) {
     response.sorting = sortGroups(data, on.multipleGroupingColumns);
   }
   const top = on.selection && data.select > 0 ? data.select : 0;
-  const charted = data.chart && !pivots && on.aggregation && readActiveChart(api, report);
+  const charted = data.chart && !pivots && on.aggregation && grid.activeChart();
 
   const applied = (async () => {
-    const kept = charted ? keepAggregation(api, data.aggregation, mounted, report) : undefined;
+    const kept = charted ? keepAggregation(grid, data.aggregation) : undefined;
     await tick();
-    if (top > 0 && mounted()) {
-      if (on.dataSource) {
-        await tick();
-        const loading = attempt(report, 'state.rows', () => api.state.rows.loading);
-        // Unknown whether rows are loading: selecting now could pick the old page, so skip it.
-        if (loading === undefined) return;
-        if (mounted() && loading) {
-          await rowsSet(api, 15_000, mounted, report);
-          await tick();
-        }
-      }
-      if (mounted()) attempt(report, 'row selection', () => selectTop(api, top));
-    }
+    if (top > 0 && grid.mounted()) await selectWhenLoaded(grid, top, on.dataSource);
     await kept;
   })();
   return { response, applied };

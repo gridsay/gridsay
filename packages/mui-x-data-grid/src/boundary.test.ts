@@ -1,0 +1,360 @@
+/// <reference types="node" />
+import { readdirSync, readFileSync } from 'node:fs';
+import type { PromptData } from '@gridsay/core';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { MEMBERS, type Member } from './boundary';
+import type { GridApi } from './grid';
+import { createPromptResolver, GridsayError, UNEXPECTED_ERROR_CODE } from './index';
+
+/** Longer than any wait the helper starts (15 s for a data source's rows). */
+const BOUND = 20_000;
+
+type Mode = 'missing' | 'throws' | 'throws later';
+type Fault = { member: Member; mode: Mode };
+type Effect = 'pivotExit' | 'regroupSort' | 'select' | 'keepAggregation';
+/** `pivot`: pivot mode on, a chart, grouping; `dataSource`: rows still loading. */
+type Kind = 'pivot' | 'dataSource';
+
+const CONTAINERS = new Set([
+  'state',
+  'state.filter',
+  'state.sorting',
+  'state.rowGrouping',
+  'state.aggregation',
+  'state.pivoting',
+  'state.chartsIntegration',
+  'state.rows',
+]);
+const FUNCTIONS = new Set<Member>([
+  'getAllColumns',
+  'getSortedRowIds',
+  'getRowNode',
+  'setRowSelectionModel',
+  'setAggregationModel',
+  'setPivotActive',
+  'subscribeEvent',
+]);
+
+/**
+ * A grid behind a proxy: each listed member can be missing, throw on every use, or throw from its
+ * second use on. Every member the helper touches is recorded, and any that is not listed.
+ */
+function testGrid(kind: Kind, fault?: Fault) {
+  const injected = new Error(`injected: ${fault?.member}`);
+  const touched = new Set<string>();
+  const unknown = new Set<string>();
+  const uses = new Map<string, number>();
+  const effects = { pivotExit: 0, select: 0, keepAggregation: 0 };
+  const listeners = {
+    rowsSet: new Set<() => void>(),
+    aggregationModelChange: new Set<() => void>(),
+  };
+  const emit = (event: keyof typeof listeners) => {
+    for (const listener of [...listeners[event]]) listener();
+  };
+  const state = {
+    filter: { filterModel: { items: [] as unknown[] }, filteredRowsLookup: {} },
+    sorting: { sortModel: [] as unknown[] },
+    rowGrouping: { model: [] as string[] },
+    aggregation: { model: {} as Record<string, string> },
+    pivoting: { active: false, model: { columns: [], rows: [], values: [] } },
+    chartsIntegration: { activeChartId: '' },
+    rows: { loading: false },
+  };
+  const reset = () => {
+    state.pivoting.active = kind === 'pivot';
+    state.chartsIntegration.activeChartId = kind === 'pivot' ? 'chart' : '';
+    state.rows.loading = kind === 'dataSource';
+    state.aggregation.model = {};
+    for (const key of Object.keys(effects) as (keyof typeof effects)[]) effects[key] = 0;
+  };
+  reset();
+  const rootProps: Record<string, unknown> = {
+    disableColumnFilter: false,
+    disableColumnSorting: false,
+    disableRowGrouping: false,
+    disableAggregation: false,
+    disablePivoting: false,
+    rowSelection: true,
+    rowGroupingColumnMode: 'multiple',
+    ...(kind === 'dataSource' ? { dataSource: {} } : {}),
+  };
+  const base: Record<string, unknown> = {
+    getAllColumns: () => [{ field: 'country' }, { field: 'amount' }],
+    getSortedRowIds: () => ['a', 'b', 'c'],
+    getRowNode: () => ({ type: 'leaf' }),
+    setRowSelectionModel: () => {
+      effects.select += 1;
+    },
+    setAggregationModel: (model: Record<string, string>) => {
+      effects.keepAggregation += 1;
+      state.aggregation.model = model;
+    },
+    setPivotActive: (active: boolean) => {
+      effects.pivotExit += 1;
+      state.pivoting.active = active;
+      setTimeout(() => emit('rowsSet'), 5);
+    },
+    subscribeEvent: (event: keyof typeof listeners, handler: () => void) => {
+      listeners[event].add(handler);
+      if (event === 'rowsSet' && state.rows.loading) {
+        setTimeout(() => {
+          state.rows.loading = false;
+          emit('rowsSet');
+        }, 5);
+      }
+      if (event === 'aggregationModelChange') {
+        // The charts integration writes back a stale model a render later.
+        setTimeout(() => {
+          state.aggregation.model = {};
+          emit('aggregationModelChange');
+        }, 5);
+      }
+      return () => listeners[event].delete(handler);
+    },
+  };
+
+  const failsNow = (member: string) => {
+    const count = (uses.get(member) ?? 0) + 1;
+    uses.set(member, count);
+    return (
+      fault?.member === member &&
+      (fault.mode === 'throws' || (fault.mode === 'throws later' && count >= 2))
+    );
+  };
+  const missing = (member: string) => fault?.member === member && fault.mode === 'missing';
+  const known = (member: string): member is Member =>
+    (MEMBERS as readonly string[]).includes(member);
+
+  const leaf = (member: Member, value: unknown) => {
+    touched.add(member);
+    if (missing(member)) return undefined;
+    if (!FUNCTIONS.has(member)) {
+      if (failsNow(member)) throw injected;
+      return value;
+    }
+    return (...args: unknown[]) => {
+      if (failsNow(member)) throw injected;
+      const result = (value as (...a: unknown[]) => unknown)(...args);
+      if (member !== 'subscribeEvent') return result;
+      touched.add('unsubscribe');
+      if (missing('unsubscribe')) return undefined;
+      return () => {
+        if (failsNow('unsubscribe')) throw injected;
+        (result as () => void)();
+      };
+    };
+  };
+
+  function wrap(target: object, prefix: string): object {
+    return new Proxy(target, {
+      has(object, key) {
+        const path = `${prefix}${String(key)}`;
+        return known(path) && missing(path) ? false : Reflect.has(object, key);
+      },
+      get(object, key) {
+        if (typeof key === 'symbol') return Reflect.get(object, key);
+        const path = `${prefix}${key}`;
+        const value: unknown = Reflect.get(object, key);
+        if (CONTAINERS.has(path)) return wrap(value as object, `${path}.`);
+        if (known(path)) return leaf(path, value);
+        unknown.add(path);
+        return value;
+      },
+    });
+  }
+
+  const privateKey = Symbol('mui.api_private');
+  const target: Record<string | symbol, unknown> = { ...base, state };
+  if (!missing('privateApi')) target[privateKey] = { rootProps: wrap(rootProps, 'rootProps.') };
+  const api = new Proxy(wrap(target, ''), {
+    get(object, key, receiver) {
+      if (key !== privateKey) return Reflect.get(object, key, receiver);
+      touched.add('privateApi');
+      if (failsNow('privateApi')) throw injected;
+      return target[privateKey];
+    },
+  }) as GridApi;
+  return { api, injected, touched, unknown, effects, reset };
+}
+
+const ANSWERS: Record<Kind, PromptData> = {
+  pivot: {
+    conversationId: 'c1',
+    select: 2,
+    filters: [],
+    aggregation: { amount: 'sum' },
+    sorting: [{ column: 'country', direction: 'desc' }],
+    grouping: [{ column: 'country' }],
+    pivoting: {},
+    chart: { dimensions: ['country'], values: ['amount'] },
+  },
+  dataSource: {
+    conversationId: 'c1',
+    select: 2,
+    filters: [],
+    aggregation: {},
+    sorting: [],
+    grouping: [],
+    pivoting: {},
+    chart: null,
+  },
+};
+
+type Outcome = { answer?: PromptData; error?: unknown };
+
+/** Two questions, each given the bound to settle; the effects are the last question's. */
+async function run(kind: Kind, fault?: Fault) {
+  const grid = testGrid(kind, fault);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    Response.json({ ok: true, data: ANSWERS[kind] }, { status: 201 }),
+  );
+  const onPrompt = createPromptResolver({ url: '/r', apiRef: { current: grid.api } });
+  const outcomes: (Outcome | undefined)[] = [];
+  for (const question of ['one', 'two']) {
+    grid.reset();
+    let outcome: Outcome | undefined;
+    void onPrompt(question, '[]').then(
+      (answer) => {
+        outcome = { answer };
+      },
+      (error: unknown) => {
+        outcome = { error };
+      },
+    );
+    await vi.advanceTimersByTimeAsync(BOUND);
+    outcomes.push(outcome);
+  }
+  const last = outcomes.at(-1);
+  const done: Record<Effect, boolean> = {
+    pivotExit: grid.effects.pivotExit > 0,
+    select: grid.effects.select > 0,
+    keepAggregation: grid.effects.keepAggregation > 0,
+    regroupSort: last?.answer?.sorting[0]?.column === '__row_group_by_columns_group_country__',
+  };
+  return { grid, warnings: warn.mock.calls, outcomes, done };
+}
+
+const ALL: Effect[] = ['regroupSort', 'select', 'keepAggregation'];
+/** What must not happen once a member failed: the steps that depend on it. */
+const DEPENDENTS: Partial<Record<Member, Effect[]>> = {
+  privateApi: ALL,
+  'rootProps.disableColumnFilter': ALL,
+  'rootProps.disableColumnSorting': ALL,
+  'rootProps.disableRowGrouping': ALL,
+  'rootProps.disableAggregation': ALL,
+  'rootProps.disablePivoting': ALL,
+  'rootProps.rowSelection': ALL,
+  'rootProps.rowGroupingColumnMode': ALL,
+  'rootProps.dataSource': ALL,
+  'state.pivoting.active': [...ALL, 'pivotExit'],
+  setPivotActive: ALL,
+  subscribeEvent: [...ALL, 'pivotExit'],
+  'state.rows.loading': ['select'],
+  'state.filter.filteredRowsLookup': ['select'],
+  getSortedRowIds: ['select'],
+  getRowNode: ['select'],
+  setRowSelectionModel: ['select'],
+  'state.chartsIntegration.activeChartId': ['keepAggregation'],
+  'state.aggregation.model': ['keepAggregation'],
+  setAggregationModel: ['keepAggregation'],
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const controls = {} as Record<Kind, Set<string>>;
+
+describe('a grid with nothing wrong', () => {
+  test.each([
+    ['pivot', ['pivotExit', 'regroupSort', 'select', 'keepAggregation']],
+    ['dataSource', ['select']],
+  ] as const)(
+    '%s: every step runs, no warning, no member outside the list',
+    async (kind, steps) => {
+      const { grid, warnings, outcomes, done } = await run(kind);
+      expect(outcomes.every((outcome) => outcome?.answer)).toBe(true);
+      for (const step of steps) expect(done[step], step).toBe(true);
+      expect(warnings).toEqual([]);
+      expect([...grid.unknown]).toEqual([]);
+      controls[kind] = grid.touched;
+    },
+  );
+
+  test('between them, the two grids touch every listed member', () => {
+    expect(new Set([...controls.pivot, ...controls.dataSource])).toEqual(new Set(MEMBERS));
+  });
+});
+
+const cases = (['pivot', 'dataSource'] as const).flatMap((kind) =>
+  MEMBERS.flatMap((member) =>
+    (['missing', 'throws', 'throws later'] as const).map((mode) => [kind, member, mode] as const),
+  ),
+);
+
+describe('every member of the grid, failing', () => {
+  test.each(cases)('%s grid, %s %s', async (kind, member, mode) => {
+    // Members a grid of this kind never touches cannot fail there.
+    const control = await run(kind);
+    vi.restoreAllMocks();
+    if (!control.grid.touched.has(member)) return;
+
+    const { grid, warnings, outcomes, done } = await run(kind, { member, mode });
+    expect([...grid.unknown]).toEqual([]);
+    // Every question settles within the bound.
+    expect(outcomes.every(Boolean)).toBe(true);
+
+    if (member === 'getAllColumns') {
+      // The one read that refuses a question: nothing can be described without the columns.
+      const refused = mode === 'throws later' ? outcomes.slice(1) : outcomes;
+      for (const outcome of refused) {
+        expect(outcome?.error).toBeInstanceOf(GridsayError);
+        expect(outcome?.error).toMatchObject({ code: UNEXPECTED_ERROR_CODE });
+      }
+      return;
+    }
+    if (member === 'rootProps.dataSource' && mode === 'missing') {
+      // Optional: absent is "no data source", not a failure.
+      expect(warnings).toEqual([]);
+      return;
+    }
+    for (const outcome of outcomes) expect(outcome?.answer, String(outcome?.error)).toBeDefined();
+    expect(warnings).toHaveLength(1);
+    const [message, ...thrown] = warnings[0] ?? [];
+    expect(String(message)).toContain(member);
+    expect(thrown.length).toBeGreaterThan(0);
+    for (const error of thrown) expect(error).toBeInstanceOf(Error);
+    if (mode !== 'missing') expect(thrown).toContain(grid.injected);
+    for (const effect of DEPENDENTS[member] ?? []) expect(done[effect], effect).toBe(false);
+  });
+});
+
+describe('the sources', () => {
+  test('nothing outside the boundary touches the grid', () => {
+    const dir = new URL('.', import.meta.url);
+    const sources = readdirSync(dir).filter(
+      (name) =>
+        name.endsWith('.ts') &&
+        !name.endsWith('.test.ts') &&
+        !['boundary.ts', 'fake-grid.ts', 'snapshot-schema.ts'].includes(name),
+    );
+    expect(sources.length).toBeGreaterThan(3);
+    const direct =
+      /\bapi\s*\??\.|\.state\s*\??\.\s*(filter|sorting|rowGrouping|aggregation|pivoting|chartsIntegration|rows)\b|getAllColumns|getSortedRowIds|getRowNode|setRowSelectionModel|setAggregationModel|setPivotActive|subscribeEvent|rootProps|api_private/;
+    for (const name of sources) {
+      const code = readFileSync(new URL(name, dir), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*$/gm, '');
+      // The type of what `apiRef` accepts lists the members; it calls none.
+      const calls =
+        name === 'grid.ts' ? code.replace(/export type GridApi = \{[\s\S]*?\n\};/, '') : code;
+      expect(calls, name).not.toMatch(direct);
+    }
+  });
+});

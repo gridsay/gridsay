@@ -521,9 +521,9 @@ describe('what the page throws never reaches the user as it is', () => {
     expect(sent).toHaveLength(2);
     expect(warn).toHaveBeenCalledTimes(1);
     // One warning for the first question, naming every part it could not read, early or late.
-    expect(String(warn.mock.calls[0]?.[0])).toContain('leaving pivot mode');
+    expect(String(warn.mock.calls[0]?.[0])).toContain('setPivotActive');
     if (name.startsWith('no setPivotActive')) {
-      expect(String(warn.mock.calls[0]?.[0])).toContain('rowGroupingColumnMode');
+      expect(String(warn.mock.calls[0]?.[0])).toContain('privateApi');
     }
     warn.mockRestore();
     fetch.mockRestore();
@@ -568,22 +568,22 @@ describe('a grid whose private props the helper cannot read', () => {
     expect(grid.grid.selected).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]?.[0])).toContain(
-      'this version of MUI X Data Grid Premium has not been tested with this version of the helper, which is tested with @mui/x-data-grid-premium 9.18.0',
+      'This helper is tested with @mui/x-data-grid-premium 9.18.0: the grid may be a version it was not tested with, or a callback of yours threw',
     );
     expect(String(warn.mock.calls[0]?.[0])).toContain(
-      "skips its own steps that depend on it (for the grid's settings: moving a grouped column's sort to the grouping column, selecting the top rows, keeping a chart's aggregation)",
+      "skips its own steps that depend on it (for the grid's settings or pivot mode: moving a grouped column's sort to the grouping column, selecting the top rows, keeping a chart's aggregation)",
     );
     warn.mockRestore();
     fetch.mockRestore();
   });
 
   test.each([
-    ['state.pivoting', 'pivoting'],
-    ['state.chartsIntegration', 'chartsIntegration'],
-    ['state.filter', 'filter'],
-    ['state.sorting', 'sorting'],
-    ['state.rowGrouping', 'rowGrouping'],
-    ['state.aggregation', 'aggregation'],
+    ['state.pivoting.active', 'pivoting'],
+    ['state.chartsIntegration.activeChartId', 'chartsIntegration'],
+    ['state.filter.filterModel', 'filter'],
+    ['state.sorting.sortModel', 'sorting'],
+    ['state.rowGrouping.model', 'rowGrouping'],
+    ['state.aggregation.model', 'aggregation'],
   ] as const)(
     'a grid where %s cannot be read: one warning, the rest is sent',
     async (name, key) => {
@@ -611,9 +611,7 @@ describe('a grid whose private props the helper cannot read', () => {
         expect(snapshot?.state).toBeUndefined();
       }
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0]?.[0])).toContain(
-        `could not read part of the grid (${name})`,
-      );
+      expect(String(warn.mock.calls[0]?.[0])).toContain(`could not be read or changed (${name}`);
       warn.mockRestore();
       fetch.mockRestore();
     },
@@ -635,7 +633,7 @@ describe('a grid whose private props the helper cannot read', () => {
     expect(grid.grid.selected).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]?.[0])).toContain(
-      'could not read part of the grid (state.rows)',
+      'could not be read or changed (state.rows.loading)',
     );
     warn.mockRestore();
     fetch.mockRestore();
@@ -659,6 +657,85 @@ describe('a grid whose private props the helper cannot read', () => {
       { column: '__row_group_by_columns_group_country__', direction: 'desc' },
     ]);
     expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+    fetch.mockRestore();
+  });
+});
+
+describe('the one warning', () => {
+  const failing = (grid: ReturnType<typeof fakeGrid>, key: 'chartsIntegration' | 'sorting') => {
+    const error = new Error(`${key} moved`);
+    Object.defineProperty(grid.api.state, key, {
+      get() {
+        throw error;
+      },
+    });
+    return error;
+  };
+
+  test('belongs to the question that met the first failure, not the one that finished first', async () => {
+    const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    reply = async (index) => {
+      if (index === 0) await gate;
+      return json({ ok: true, data: answer() });
+    };
+    const first = fakeGrid();
+    const chartError = failing(first, 'chartsIntegration');
+    const apiRef: { current: GridApi | null } = { current: first.api };
+    const onPrompt = resolver({ apiRef });
+    const asked = onPrompt('one', '[]');
+    await ticks();
+    const second = fakeGrid();
+    const sortingError = failing(second, 'sorting');
+    apiRef.current = second.api;
+    await onPrompt('two', '[]');
+    await ticks();
+    expect(warn).not.toHaveBeenCalled();
+    release();
+    await asked;
+    await ticks();
+    expect(warn).toHaveBeenCalledTimes(1);
+    const [message, ...thrown] = warn.mock.calls[0] ?? [];
+    expect(String(message)).toContain('(state.chartsIntegration.activeChartId)');
+    expect(thrown).toEqual([chartError]);
+    expect(thrown).not.toContain(sortingError);
+    warn.mockRestore();
+    fetch.mockRestore();
+  });
+
+  test('is not lost when the question then fails', async () => {
+    const fetch = stubFetch(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const grid = fakeGrid();
+    const chartError = failing(grid, 'chartsIntegration');
+    await expect(resolver({ apiRef: { current: grid.api } })('q', '[]')).rejects.toMatchObject({
+      code: CONNECTION_FAILED_CODE,
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.slice(1)).toEqual([chartError]);
+    warn.mockRestore();
+    fetch.mockRestore();
+  });
+
+  test('a sort entry whose field moved: the view is left out, the question goes ahead', async () => {
+    const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const grid = fakeGrid();
+    grid.api.state.sorting.sortModel = [{ sort: 'asc' } as never];
+    await expect(resolver({ apiRef: { current: grid.api } })('q', '[]')).resolves.toMatchObject({
+      conversationId: 'c1',
+    });
+    expect(bodyOf().grid?.state).toBeUndefined();
+    await ticks();
+    expect(String(warn.mock.calls[0]?.[0])).toContain('(state.sorting.sortModel)');
+    expect(warn.mock.calls[0]?.[1]).toBeInstanceOf(TypeError);
     warn.mockRestore();
     fetch.mockRestore();
   });

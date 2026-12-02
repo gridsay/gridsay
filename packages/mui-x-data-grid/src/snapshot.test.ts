@@ -1,14 +1,26 @@
 import { expect, test } from 'vitest';
+import { Grid } from './boundary';
 import { column, fakeGrid } from './fake-grid';
-import { readSwitches } from './grid';
+import type { GridApi } from './grid';
 import { readSnapshot } from './snapshot';
 import { gridSnapshotSchema } from './snapshot-schema';
+
+const snapshotOf = (api: GridApi) => {
+  const grid = new Grid(
+    api,
+    () => true,
+    (failure) => {
+      throw failure.error;
+    },
+  );
+  return readSnapshot(grid, grid.columns(), grid.switches());
+};
 
 test('an unrestricted grid with charts sends only its empty state', () => {
   const { api, grid } = fakeGrid();
   api.state.chartsIntegration.activeChartId = 'main';
   grid.columns = [column('name'), column('salary', { type: 'number' })];
-  expect(readSnapshot(api, readSwitches(api).on, () => {})).toEqual({ state: {} });
+  expect(snapshotOf(api)).toEqual({ state: {} });
 });
 
 test('lists switched-off features', () => {
@@ -20,7 +32,7 @@ test('lists switched-off features', () => {
     disablePivoting: true,
     rowSelection: false,
   });
-  expect(readSnapshot(api, readSwitches(api).on, () => {}).disabled).toEqual([
+  expect(snapshotOf(api).disabled).toEqual([
     'filtering',
     'sorting',
     'grouping',
@@ -62,7 +74,7 @@ test('lists only columns with a restriction or options', () => {
       },
     }),
   ];
-  const snapshot = readSnapshot(api, readSwitches(api).on, () => {});
+  const snapshot = snapshotOf(api);
   expect(snapshot.columns).toEqual({
     secret: { filterable: false, groupable: false },
     customer: { sortable: false, pivotable: false, aggregable: false },
@@ -110,7 +122,7 @@ test('sends the current state in the shape of the answer', () => {
   ];
   api.state.rowGrouping.model = ['region'];
   api.state.aggregation.model = { salary: 'sum', rating: 'median' };
-  const snapshot = readSnapshot(api, readSwitches(api).on, () => {});
+  const snapshot = snapshotOf(api);
   expect(snapshot.state).toEqual({
     filters: [
       { column: 'country', operator: 'isAnyOf', value: ['Germany', 'France'] },
@@ -143,7 +155,7 @@ test('sends an active pivot instead of its grouping', () => {
   api.state.rowGrouping.model = ['country'];
   api.state.aggregation.model = { revenue: 'sum' };
   api.state.sorting.sortModel = [{ field: '__row_group_by_columns_group_country__', sort: 'asc' }];
-  expect(readSnapshot(api, readSwitches(api).on, () => {}).state).toEqual({
+  expect(snapshotOf(api).state).toEqual({
     sorting: [{ column: 'country', direction: 'asc' }],
     pivoting: {
       rows: ['country'],

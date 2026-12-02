@@ -8,15 +8,8 @@ import type {
 } from '@gridsay/core';
 import { isRecord } from '@gridsay/core/internal';
 import type { ValueOptions } from '@mui/x-data-grid-premium';
-import {
-  attempt,
-  type Column,
-  type GridApi,
-  type Report,
-  readActiveChart,
-  SINGLE_GROUPING_FIELD,
-  type Switches,
-} from './grid';
+import type { Grid, PivotModel, Switches } from './boundary';
+import { type Column, SINGLE_GROUPING_FIELD } from './grid';
 
 type Option = NonNullable<GridColumnLimits['options']>[number];
 type State = NonNullable<GridSnapshot['state']>;
@@ -79,8 +72,11 @@ function toFilterValue(value: unknown): FilterValue | undefined {
   return value.map(String);
 }
 
-function readFilters(api: GridApi, columns: Map<string, Column>): ColumnFilter[] {
-  return api.state.filter.filterModel.items.flatMap((item) => {
+function readFilters(
+  items: NonNullable<ReturnType<Grid['filterModel']>>['items'],
+  columns: Map<string, Column>,
+): ColumnFilter[] {
+  return items.flatMap((item) => {
     const valueless =
       columns.get(item.field)?.filterOperators?.find((o) => o.value === item.operator)
         ?.requiresFilterValue === false;
@@ -100,29 +96,23 @@ function readFilters(api: GridApi, columns: Map<string, Column>): ColumnFilter[]
  * The grid's current view, or undefined when part of it cannot be read: a partial state would
  * tell the server the missing part is empty, so it is left out whole.
  */
-function readState(api: GridApi, columns: Map<string, Column>, report: Report): State | undefined {
-  const filter = attempt(report, 'state.filter', () => ({
-    filters: readFilters(api, columns),
-    or: api.state.filter.filterModel.logicOperator === 'or',
-  }));
-  const sortModel = attempt(report, 'state.sorting', () => [...api.state.sorting.sortModel]);
-  const rowGrouping = attempt(report, 'state.rowGrouping', () => [...api.state.rowGrouping.model]);
-  const aggregation = attempt(report, 'state.aggregation', () => ({
-    ...api.state.aggregation.model,
-  }));
-  const pivoting = attempt(report, 'state.pivoting', () => {
-    const { active, model } = api.state.pivoting;
-    if (typeof active !== 'boolean') throw new TypeError('pivoting.active');
-    return active ? { active, model: readPivot(model) } : { active };
-  });
-  if (!filter || !sortModel || !rowGrouping || !aggregation || !pivoting) return undefined;
+function readState(grid: Grid, columns: Map<string, Column>): State | undefined {
+  const filter = grid.filterModel();
+  const sortModel = grid.sortModel();
+  const rowGrouping = grid.rowGroupingModel();
+  const aggregation = grid.aggregationModel();
+  const active = grid.pivotActive();
+  const model = active ? grid.pivotModel() : undefined;
+  if (!filter || !sortModel || !rowGrouping || !aggregation || active === undefined)
+    return undefined;
+  if (active && !model) return undefined;
 
   const state: State = {};
-  const { filters } = filter;
+  const filters = readFilters(filter.items, columns);
   if (filters.length > 0) state.filters = filters;
   if (filters.length > 1 && filter.or) state.filterOperator = 'or';
 
-  const grouping = pivoting.active ? [] : rowGrouping;
+  const grouping = active ? [] : rowGrouping;
   const sorts = sortModel.flatMap((item) => {
     const column =
       item.field === SINGLE_GROUPING_FIELD
@@ -132,8 +122,8 @@ function readState(api: GridApi, columns: Map<string, Column>, report: Report): 
   });
   if (sorts.length > 0) state.sorting = sorts;
 
-  if (pivoting.model) {
-    state.pivoting = pivoting.model;
+  if (model) {
+    state.pivoting = readPivot(model);
     return state;
   }
   if (grouping.length > 0) state.grouping = grouping.map((column) => ({ column }));
@@ -144,7 +134,7 @@ function readState(api: GridApi, columns: Map<string, Column>, report: Report): 
   return state;
 }
 
-function readPivot(model: GridApi['state']['pivoting']['model']) {
+function readPivot(model: PivotModel) {
   return {
     columns: model.columns
       .filter((c) => !c.hidden)
@@ -168,23 +158,29 @@ function switchedOff(on: Switches): GridFeature[] {
 }
 
 /**
- * What the grid allows and shows, leaving out everything at its default and whatever cannot be
- * read (reported). Only the columns are required: without them there is nothing to describe.
+ * What the grid allows and shows, from its columns (read first, by the caller: the one read that
+ * may refuse a question), leaving out everything at its default and whatever cannot be read.
  */
-export function readSnapshot(api: GridApi, on: Switches | undefined, report: Report): GridSnapshot {
+export function readSnapshot(
+  grid: Grid,
+  allColumns: Column[],
+  on: Switches | undefined,
+): GridSnapshot {
   const disabled: GridFeature[] = [];
   // Settings the helper could not read are left out rather than guessed; the grid itself still
   // ignores the parts of an answer for features it has switched off, and a chart without one.
   if (on) disabled.push(...switchedOff(on));
-  if (readActiveChart(api, report) === '') disabled.push('charts');
+  if (grid.activeChart() === '') disabled.push('charts');
 
-  const all = api.getAllColumns().filter((c) => !isGenerated(c.field) && c.field.length <= 255);
+  const all = allColumns.filter(
+    (c) => typeof c.field === 'string' && !isGenerated(c.field) && c.field.length <= 255,
+  );
   const columns: NonNullable<GridSnapshot['columns']> = {};
   for (const column of all) {
     const limits = readLimits(column);
     if (Object.keys(limits).length > 0) columns[column.field] = limits;
   }
-  const state = readState(api, new Map(all.map((c) => [c.field, c])), report);
+  const state = readState(grid, new Map(all.map((c) => [c.field, c])));
 
   const snapshot: GridSnapshot = {};
   if (disabled.length > 0) snapshot.disabled = disabled;
