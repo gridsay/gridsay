@@ -1,11 +1,16 @@
 import { describe, expect, test } from 'vitest';
+import * as api from './index';
 import {
   CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
   GridsayError,
   INVALID_ANSWER,
+  INVALID_ANSWER_CODE,
   NOT_JSON,
+  NOT_JSON_CODE,
   type PromptData,
   SIGN_IN,
+  UNAUTHENTICATED_USER_CODE,
 } from './index';
 import { promptOptionsOf, readResponse, requestHeaders } from './internal';
 
@@ -43,7 +48,25 @@ describe('requestHeaders', () => {
   ])('rejects with the sign-in message when there is no token', async (getToken) => {
     await expect(requestHeaders({ getToken })).rejects.toThrow(SIGN_IN);
     await expect(requestHeaders({ getToken })).rejects.toBeInstanceOf(GridsayError);
+    await expect(requestHeaders({ getToken })).rejects.toMatchObject({
+      code: UNAUTHENTICATED_USER_CODE,
+    });
   });
+});
+
+test('a headers function that throws rejects with a GridsayError, never its own text', async () => {
+  const thrown = new Error('session store unavailable');
+  for (const headers of [
+    () => {
+      throw thrown;
+    },
+    () => Promise.reject(thrown),
+  ]) {
+    const error = await requestHeaders({ headers }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({ message: INVALID_ANSWER, code: 'unexpected_error' });
+    expect((error as GridsayError).cause).toBe(thrown);
+  }
 });
 
 test('promptOptionsOf sends only the options that are set', () => {
@@ -51,6 +74,46 @@ test('promptOptionsOf sends only the options that are set', () => {
   expect(promptOptionsOf({ privateMode: false, referenceId: 'u1' })).toEqual({
     privateMode: false,
     metadata: { referenceId: 'u1' },
+  });
+});
+
+describe('a 401', () => {
+  test("from your route without a code is the gateway's unauthenticated_user", async () => {
+    const said = Response.json({ ok: false, message: 'Log in first.' }, { status: 401 });
+    await expect(readResponse(said)).rejects.toMatchObject({
+      message: 'Log in first.',
+      code: UNAUTHENTICATED_USER_CODE,
+      status: 401,
+    });
+    for (const silent of [
+      Response.json({ ok: false }, { status: 401 }),
+      new Response('Unauthorized', { status: 401 }),
+      Response.json({ error: 'no session' }, { status: 401 }),
+    ]) {
+      await expect(readResponse(silent)).rejects.toMatchObject({
+        message: SIGN_IN,
+        code: UNAUTHENTICATED_USER_CODE,
+        status: 401,
+      });
+    }
+  });
+
+  test('with a code keeps it', async () => {
+    const response = Response.json(
+      { ok: false, message: 'Unknown key.', code: 'invalid_api_key' },
+      { status: 401 },
+    );
+    await expect(readResponse(response)).rejects.toMatchObject({
+      message: 'Unknown key.',
+      code: 'invalid_api_key',
+    });
+  });
+
+  test('is the only status given a code the body did not send', async () => {
+    const error = await readResponse(
+      Response.json({ ok: false, message: 'No.' }, { status: 403 }),
+    ).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ message: 'No.', code: undefined, status: 403 });
   });
 });
 
@@ -64,11 +127,27 @@ describe('readResponse', () => {
     await expect(readResponse(response)).rejects.toThrow('Sign in to use the assistant.');
   });
 
-  test('rejects a body that is not JSON, or not an answer', async () => {
-    await expect(readResponse(new Response('<html>'))).rejects.toThrow(NOT_JSON);
-    await expect(readResponse(Response.json({ ok: true, data: {} }))).rejects.toThrow(
-      INVALID_ANSWER,
+  test('rejects a body that is not JSON, or not an answer, each with its code', async () => {
+    await expect(readResponse(new Response('<html>'))).rejects.toMatchObject({
+      message: NOT_JSON,
+      code: NOT_JSON_CODE,
+    });
+    for (const body of [{ ok: true, data: {} }, [1], { ok: false }]) {
+      await expect(readResponse(Response.json(body))).rejects.toMatchObject({
+        message: INVALID_ANSWER,
+        code: INVALID_ANSWER_CODE,
+      });
+    }
+  });
+
+  test("keeps the gateway's code when it sent no message, and sets none for a message alone", async () => {
+    await expect(
+      readResponse(Response.json({ ok: false, code: 'rate_limited' }, { status: 429 })),
+    ).rejects.toMatchObject({ message: INVALID_ANSWER, code: 'rate_limited' });
+    const error = await readResponse(Response.json({ ok: false, message: 'No.' })).catch(
+      (caught: unknown) => caught,
     );
+    expect(error).toMatchObject({ message: 'No.', code: undefined });
   });
 
   test('carries the gateway code, status, wait and detail, with the message unchanged', async () => {
@@ -127,6 +206,47 @@ describe('readResponse', () => {
     const body = new ReadableStream({
       start: (controller) => controller.error(new Error('reset')),
     });
-    await expect(readResponse(new Response(body))).rejects.toThrow(CONNECTION_FAILED);
+    await expect(readResponse(new Response(body))).rejects.toMatchObject({
+      message: CONNECTION_FAILED,
+      code: CONNECTION_FAILED_CODE,
+    });
   });
+});
+
+// The gateway's codes (`errorCodeSchema` on the server).
+const GATEWAY = [
+  'invalid_request',
+  'invalid_api_key',
+  'origin_not_allowed',
+  'unauthorized',
+  'unauthenticated_user',
+  'forbidden',
+  'not_found',
+  'rate_limited',
+  'quota_exceeded',
+  'billing_limit_exceeded',
+  'query_not_understood',
+  'context_too_large',
+  'upstream_unavailable',
+  'internal_error',
+  'version_conflict',
+  'action_refused',
+];
+
+test("every exported code is lower snake case, and only the sign-in one is the gateway's", () => {
+  const codes = Object.fromEntries(Object.entries(api).filter(([name]) => name.endsWith('_CODE')));
+  expect(codes).toEqual({
+    UNAUTHENTICATED_USER_CODE: 'unauthenticated_user',
+    CONNECTION_FAILED_CODE: 'connection_failed',
+    NOT_JSON_CODE: 'not_json',
+    INVALID_ANSWER_CODE: 'invalid_answer',
+    UNEXPECTED_ERROR_CODE: 'unexpected_error',
+    CANNOT_APPLY_CODE: 'cannot_apply',
+  });
+  for (const [name, code] of Object.entries(codes)) {
+    expect(code).toMatch(/^[a-z]+(_[a-z]+)*$/);
+    // Shared on purpose: "not signed in" is one code, whether the helper or the gateway finds it.
+    if (name === 'UNAUTHENTICATED_USER_CODE') expect(GATEWAY).toContain(code);
+    else expect(GATEWAY).not.toContain(code);
+  }
 });

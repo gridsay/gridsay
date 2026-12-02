@@ -173,7 +173,7 @@ export function readSnapshot(table: AssistantTable, columns: readonly ColumnInfo
   }
   if (grouping.length > 0) state.grouping = grouping.map((column) => ({ column }));
 
-  const snapshot: GridSnapshot = { disabled };
+  const snapshot: GridSnapshot = { table: 'tanstack-table', disabled };
   if (Object.keys(limits).length > 0) snapshot.columns = limits;
   // Always sent, even when empty: the server takes it over the conversation's last answer.
   snapshot.state = state;

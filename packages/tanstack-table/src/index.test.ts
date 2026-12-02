@@ -3,6 +3,7 @@ import {
   columnFilteringFeature,
   columnGroupingFeature,
   constructTable,
+  createColumnHelper,
   createFilteredRowModel,
   createGroupedRowModel,
   createSortedRowModel,
@@ -14,18 +15,24 @@ import {
 import { storeReactivityBindings } from '@tanstack/table-core/store-reactivity-bindings';
 import { afterEach, beforeEach, describe, expect, type MockInstance, test, vi } from 'vitest';
 import { isAssistantFilterValue } from './filter';
+import * as api from './index';
 import {
   assistantColumn,
+  CANNOT_APPLY,
+  CANNOT_APPLY_CODE,
   CONNECTION_FAILED,
   createTableAssistant,
   GridsayError,
   INVALID_ANSWER,
   NOT_JSON,
+  RESET,
+  RESET_CODE,
   SIGN_IN,
   type TableAssistantOptions,
+  UNEXPECTED_ERROR_CODE,
 } from './index';
 import { inferType } from './infer';
-import { column, makeTable, type Row, shown } from './test-table';
+import { column, features, makeTable, type Row, shown } from './test-table';
 
 const DATA: Row[] = [
   {
@@ -134,6 +141,15 @@ const replyWith = (...answers: PromptData[]) => {
   reply = (index) => json({ ok: true, data: answers[Math.min(index, answers.length - 1)] });
 };
 const wait = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
+const rejection = (promise: Promise<unknown>) => promise.catch((caught: unknown) => caught);
+/** A reply the test sends when it chooses. */
+function held() {
+  let send: (response: Response) => void = () => {};
+  const response = new Promise<Response>((resolve) => {
+    send = resolve;
+  });
+  return { response, send };
+}
 
 function setup(
   options: Partial<TableAssistantOptions> = {},
@@ -179,6 +195,17 @@ describe('describing the table', () => {
     expect(context[4]?.allowedOperators).toEqual(['is']);
   });
 
+  test('names the table on every request, after a reset too', async () => {
+    const { ask, reset } = setup();
+    await ask('one');
+    reset();
+    await ask('two');
+    expect(sent.map((_, index) => bodyOf(index).grid?.table)).toEqual([
+      'tanstack-table',
+      'tanstack-table',
+    ]);
+  });
+
   test('sends examples only for columns that ask for them', async () => {
     const { ask } = setup();
     await ask('q');
@@ -216,6 +243,7 @@ describe('describing the table', () => {
     const { ask } = setup();
     await ask('q');
     expect(bodyOf().grid).toEqual({
+      table: 'tanstack-table',
       disabled: ['aggregation', 'pivoting', 'charts'],
       columns: { category: { options: OPTIONS } },
       state: {},
@@ -262,7 +290,15 @@ describe('describing the table', () => {
       'charts',
     ]);
     replyWith(answer({ grouping: [{ column: 'name' }] }));
-    await expect(assistant.ask('by name')).rejects.toThrow(INVALID_ANSWER);
+    expect(await rejection(assistant.ask('by name'))).toMatchObject({
+      message: CANNOT_APPLY,
+      detail: 'grouping: column "name" cannot be grouped',
+    });
+    replyWith(answer({ select: 2 }));
+    expect(await rejection(assistant.ask('top two'))).toMatchObject({
+      message: CANNOT_APPLY,
+      detail: 'select: row selection is off',
+    });
   });
 
   test("sorts and groups only with the plugin's sort function and grouped rows", async () => {
@@ -290,7 +326,10 @@ describe('describing the table', () => {
     expect(bodyOf().grid?.disabled).toContain('grouping');
     expect(bodyOf().grid?.columns).toEqual({ brand: { sortable: false } });
     replyWith(answer({ sorting: [{ column: 'brand', direction: 'asc' }] }));
-    await expect(assistant.ask('by brand')).rejects.toThrow(INVALID_ANSWER);
+    expect(await rejection(assistant.ask('by brand'))).toMatchObject({
+      message: CANNOT_APPLY,
+      detail: 'sorting: column "brand" cannot be sorted',
+    });
   });
 
   test('warns once when no column has the filter function', async () => {
@@ -417,60 +456,87 @@ describe('applying an answer', () => {
 });
 
 describe('all or nothing', () => {
-  const rejected: [string, Partial<PromptData>][] = [
+  const rejected: [string, Partial<PromptData>, string][] = [
     [
       'a filter on a column without the filter function',
-      {
-        filters: [{ column: 'name', operator: 'contains', value: 'x' }],
-      },
+      { filters: [{ column: 'name', operator: 'contains', value: 'x' }] },
+      'filters: column "name" cannot be filtered',
     ],
     [
       'a filter on an unknown column',
-      {
-        filters: [{ column: 'colour', operator: 'contains', value: 'x' }],
-      },
+      { filters: [{ column: 'colour', operator: 'contains', value: 'x' }] },
+      'filters: no column "colour"',
     ],
     [
       'an operator the type does not have',
-      {
-        filters: [{ column: 'price', operator: 'contains', value: '1' }],
-      },
+      { filters: [{ column: 'price', operator: 'contains', value: '1' }] },
+      'filters: column "price" (number) has no operator "contains"',
     ],
     [
       'a value the grid could not apply',
-      {
-        filters: [{ column: 'brand', operator: 'contains', value: 5 }],
-      },
+      { filters: [{ column: 'brand', operator: 'contains', value: 5 }] },
+      'filters: column "brand" (string) cannot take that value for "contains"',
     ],
-    ['a sort on a column that cannot sort', { sorting: [{ column: 'price', direction: 'asc' }] }],
-    ['aggregation', { aggregation: { price: 'sum' } }],
-    ['pivoting', { pivoting: { rows: ['brand'], columns: [], values: [] } }],
-    ['a chart', { chart: { dimensions: ['brand'], values: ['price'] } }],
+    [
+      'a sort on a column that cannot sort',
+      { sorting: [{ column: 'price', direction: 'asc' }] },
+      'sorting: column "price" cannot be sorted',
+    ],
+    [
+      'a sort on an unknown column',
+      { sorting: [{ column: 'amount', direction: 'asc' }] },
+      'sorting: no column "amount"',
+    ],
+    ['aggregation', { aggregation: { price: 'sum' } }, 'aggregation: not supported'],
+    [
+      'pivoting',
+      { pivoting: { rows: ['brand'], columns: [], values: [] } },
+      'pivoting: not supported',
+    ],
+    ['a chart', { chart: { dimensions: ['brand'], values: ['price'] } }, 'chart: not supported'],
   ];
-  test.each(rejected)('rejects %s and keeps the previous view', async (_, patch) => {
-    const table = makeTable(DATA, [
-      column('name', { filterFn: 'includesString' }),
-      column('price', { enableSorting: false }),
-      column('brand'),
-    ]);
+  test.each(rejected)(
+    'rejects %s, saying so, and keeps the previous view',
+    async (_, patch, detail) => {
+      const table = makeTable(DATA, [
+        column('name', { filterFn: 'includesString' }),
+        column('price', { enableSorting: false }),
+        column('brand'),
+      ]);
+      replyWith(
+        answer({
+          filters: [{ column: 'brand', operator: 'equals', value: 'Acme' }],
+          sorting: [{ column: 'brand', direction: 'desc' }],
+        }),
+        answer({
+          ...patch,
+          sorting: [{ column: 'name', direction: 'asc' }, ...(patch.sorting ?? [])],
+        }),
+      );
+      const { ask } = setup({}, table);
+      await ask('acme');
+      const before = table.store.get();
+      const error = await rejection(ask('then this'));
+      expect(error).toBeInstanceOf(GridsayError);
+      expect(error).toMatchObject({ message: CANNOT_APPLY, code: CANNOT_APPLY_CODE, detail });
+      expect(error).toMatchObject({ status: undefined, retryAfter: undefined });
+      expect(CANNOT_APPLY).not.toContain('Try again');
+      await wait();
+      expect(table.store.get().columnFilters).toEqual(before.columnFilters);
+      expect(table.store.get().sorting).toEqual(before.sorting);
+      expect(shown(table)).toEqual(['p1', 'p2', 'p5']);
+    },
+  );
+
+  test("a detail never carries the answer's value", async () => {
     replyWith(
-      answer({
-        filters: [{ column: 'brand', operator: 'equals', value: 'Acme' }],
-        sorting: [{ column: 'brand', direction: 'desc' }],
-      }),
-      answer({
-        ...patch,
-        sorting: [{ column: 'name', direction: 'asc' }, ...(patch.sorting ?? [])],
-      }),
+      answer({ filters: [{ column: 'brand', operator: 'equals', value: ['jane@example.com'] }] }),
     );
-    const { ask } = setup({}, table);
-    await ask('acme');
-    const before = table.store.get();
-    await expect(ask('then this')).rejects.toThrow(INVALID_ANSWER);
-    await wait();
-    expect(table.store.get().columnFilters).toEqual(before.columnFilters);
-    expect(table.store.get().sorting).toEqual(before.sorting);
-    expect(shown(table)).toEqual(['p1', 'p2', 'p5']);
+    const { ask } = setup();
+    const error = await rejection(ask('jane'));
+    expect(error).toMatchObject({ code: CANNOT_APPLY_CODE });
+    expect(JSON.stringify(error)).not.toContain('jane');
+    expect((error as GridsayError).detail).not.toContain('jane');
   });
 
   test('puts the view back when the table does not take the answer', async () => {
@@ -485,7 +551,10 @@ describe('all or nothing', () => {
       }),
     );
     const { ask } = setup({}, table);
-    await expect(ask('bolt, cheapest first')).rejects.toThrow(INVALID_ANSWER);
+    expect(await rejection(ask('bolt, cheapest first'))).toMatchObject({
+      message: CANNOT_APPLY,
+      detail: 'state: the table did not show the answer within 1 second',
+    });
     await wait(1_200);
     expect(table.atoms.columnFilters.get()).toEqual([]);
     expect(shown(table)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5']);
@@ -570,6 +639,41 @@ describe('undo', () => {
       expect(after[key]).toEqual(before[key]);
     }
     expect(undo()).toBe(false);
+  });
+
+  test('does nothing while a question is pending, so it never overwrites a later answer', async () => {
+    const late = held();
+    reply = (index) =>
+      index === 0
+        ? json({ ok: true, data: answer({ sorting: [{ column: 'price', direction: 'asc' }] }) })
+        : late.response;
+    const table = makeTable(DATA, COLUMNS);
+    const assistant = createTableAssistant(table, { url: '/api/prompt' });
+    await assistant.ask('cheapest first');
+    expect(assistant.canUndo).toBe(true);
+
+    const second = assistant.ask('dearest first');
+    expect(assistant.canUndo).toBe(false);
+    expect(assistant.undo()).toBe(false);
+    late.send(
+      json({ ok: true, data: answer({ sorting: [{ column: 'price', direction: 'desc' }] }) }),
+    );
+    await second;
+    expect(assistant.canUndo).toBe(true);
+    await wait();
+    expect(table.store.get().sorting).toEqual([{ id: 'price', desc: true }]);
+  });
+
+  test('is possible again once a pending question is refused', async () => {
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const assistant = createTableAssistant(makeTable(DATA, COLUMNS), { url: '/api/prompt' });
+    await assistant.ask('cheapest first');
+    reply = () => json({ ok: false, message: 'There is no colour column.' }, 422);
+    const refused = rejection(assistant.ask('by colour'));
+    expect(assistant.canUndo).toBe(false);
+    await refused;
+    expect(assistant.canUndo).toBe(true);
+    expect(assistant.undo()).toBe(true);
   });
 
   test('has nothing to undo before an answer, or after a refused one', async () => {
@@ -674,4 +778,397 @@ describe('answer size', () => {
       isAssistantFilterValue(value) ? value.filters.map((filter) => filter.value) : [],
     ).toEqual(Array.from({ length: 500 }, (_, index) => index));
   });
+});
+
+describe('columns', () => {
+  const helper = createColumnHelper<typeof features, Row>();
+  const tableOf = (
+    columns: Parameters<typeof constructTable<typeof features, Row>>[0]['columns'],
+  ) =>
+    constructTable({
+      features,
+      columns,
+      data: DATA,
+      getRowId: (row) => row.id,
+      defaultColumn: assistantColumn,
+    });
+
+  test('an accessor function without an id takes its string header as the id', async () => {
+    const table = tableOf([helper.accessor((row) => row.price, { header: 'Unit price' })]);
+    replyWith(answer({ sorting: [{ column: 'Unit price', direction: 'desc' }] }));
+    const { ask } = setup({}, table);
+    await ask('dearest first');
+    expect(contextOf().map((c) => c.field)).toEqual(['Unit price']);
+    expect(shown(table)).toEqual(['p1', 'p4', 'p2', 'p3', 'p5']);
+  });
+
+  test('an accessor function without an id or a string header is refused by TanStack itself', () => {
+    // TanStack's types refuse it too; this is what a JavaScript caller gets.
+    // @ts-expect-error an accessor function needs an id or a string header
+    const table = tableOf([helper.accessor((row) => row.price, { header: () => 'Unit price' })]);
+    expect(() => table.getAllLeafColumns()).toThrow();
+  });
+
+  test('a display column is not sent, and an answer naming it is not applied', async () => {
+    const table = tableOf([
+      helper.accessor((row) => row.name, { id: 'name' }),
+      helper.display({ id: 'actions', header: 'Actions' }),
+    ]);
+    replyWith(answer({ sorting: [{ column: 'actions', direction: 'asc' }] }));
+    const { ask } = setup({}, table);
+    const error = await rejection(ask('by actions'));
+    expect(contextOf().map((c) => c.field)).toEqual(['name']);
+    expect(bodyOf().grid?.columns).toBeUndefined();
+    expect(error).toMatchObject({ message: CANNOT_APPLY, detail: 'sorting: no column "actions"' });
+    expect(table.store.get().sorting).toEqual([]);
+  });
+});
+
+describe('reset', () => {
+  test('forgets the conversation and the undo, and leaves the table as it is', async () => {
+    replyWith(answer({ conversationId: 'c7', sorting: [{ column: 'price', direction: 'asc' }] }));
+    const table = makeTable(DATA, COLUMNS);
+    const assistant = createTableAssistant(table, { url: '/api/prompt' });
+    await assistant.ask('cheapest first');
+    const view = shown(table);
+    expect(assistant.canUndo).toBe(true);
+
+    assistant.reset();
+    expect(assistant.canUndo).toBe(false);
+    expect(assistant.undo()).toBe(false);
+    await wait();
+    expect(shown(table)).toEqual(view);
+    expect(table.store.get().sorting).toEqual([{ id: 'price', desc: false }]);
+
+    await assistant.ask('and then');
+    expect(bodyOf(1).conversationId).toBeUndefined();
+    expect(bodyOf(1).grid?.state?.sorting).toEqual([{ column: 'price', direction: 'asc' }]);
+  });
+
+  test('an answer that arrives after a reset changes nothing', async () => {
+    const late = held();
+    reply = (index) =>
+      index === 0 ? late.response : json({ ok: true, data: answer({ conversationId: 'c2' }) });
+    const { ask, reset, table, undo } = setup();
+    const asked = rejection(ask('cheapest first'));
+    await wait();
+    reset();
+    // Rejected at once, before the answer comes.
+    const error = await asked;
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({ message: RESET, code: RESET_CODE });
+
+    late.send(
+      json({
+        ok: true,
+        data: answer({ conversationId: 'c1', sorting: [{ column: 'price', direction: 'asc' }] }),
+      }),
+    );
+    await wait();
+    expect(table.store.get().sorting).toEqual([]);
+    expect(undo()).toBe(false);
+    await ask('next');
+    expect(bodyOf(1).conversationId).toBeUndefined();
+  });
+
+  test('a question waiting its turn is never sent, and a new one does not wait for the old', async () => {
+    const late = held();
+    reply = (index) => (index === 0 ? late.response : json({ ok: true, data: answer() }));
+    const { ask, reset } = setup();
+    const first = rejection(ask('one'));
+    const second = rejection(ask('two'));
+    await wait();
+    reset();
+    expect(await first).toMatchObject({ message: RESET });
+    expect(await second).toMatchObject({ message: RESET });
+    await ask('three');
+    expect(sent.map((_, index) => bodyOf(index).query)).toEqual(['one', 'three']);
+    late.send(json({ ok: true, data: answer() }));
+    await wait();
+    expect(sent).toHaveLength(2);
+  });
+
+  test('an answer being applied when the reset comes is not saved for undo or put back', async () => {
+    let sorting: SortingState = [];
+    let written = () => {};
+    const writing = new Promise<void>((resolve) => {
+      written = resolve;
+    });
+    const table = makeTable(DATA, COLUMNS, {
+      state: { sorting },
+      onSortingChange: (updater) => {
+        written();
+        // The owner shows the answer on a later render, after the reset.
+        setTimeout(() => {
+          sorting = functionalUpdate(updater, sorting);
+          table.setOptions((prev) => ({ ...prev, state: { ...prev.state, sorting } }));
+        }, 50);
+      },
+    });
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const { ask, reset, undo } = setup({}, table);
+    const asked = rejection(ask('cheapest'));
+    await writing;
+    reset();
+    expect(await asked).toMatchObject({ message: RESET });
+    await wait(100);
+    expect(table.store.get().sorting).toEqual([{ id: 'price', desc: false }]);
+    expect(undo()).toBe(false);
+  });
+});
+
+describe('nothing is written after a reset', () => {
+  /** Records every page write, and whether it came after `reset()`. */
+  function watchPages(table: ReturnType<typeof makeTable>) {
+    const log: string[] = [];
+    let after = false;
+    const setPagination = table.setPagination.bind(table);
+    table.setPagination = ((updater: Parameters<typeof setPagination>[0]) => {
+      log.push(after ? 'after reset' : 'before reset');
+      setPagination(updater);
+    }) as typeof table.setPagination;
+    return { log, resetNow: () => (after = true) };
+  }
+
+  test('an undo waiting for the table does not write the page onto the next answer', async () => {
+    let sorting: SortingState = [];
+    let calls = 0;
+    const table = makeTable(DATA, COLUMNS, {
+      initialState: { pagination: { pageIndex: 2, pageSize: 1 } },
+      state: { sorting },
+      onSortingChange: (updater) => {
+        // The owner takes the first change only, so the undo waits for it in vain.
+        if (calls++ > 0) return;
+        setTimeout(() => {
+          sorting = functionalUpdate(updater, sorting);
+          table.setOptions((prev) => ({ ...prev, state: { ...prev.state, sorting } }));
+        }, 20);
+      },
+    });
+    const pages = watchPages(table);
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const { ask, undo, reset } = setup({}, table);
+    await ask('cheapest');
+    expect(undo()).toBe(true);
+    await wait(50);
+    pages.resetNow();
+    reset();
+    await ask('again');
+    await wait(1_200);
+    expect(pages.log).not.toContain('after reset');
+  });
+
+  test('a rollback waiting for the table writes nothing once reset', async () => {
+    let sorting: SortingState = [];
+    const table = makeTable(DATA, COLUMNS, {
+      initialState: { pagination: { pageIndex: 2, pageSize: 1 } },
+      state: { sorting, grouping: [] },
+      // Never shows grouping, so the answer times out and is rolled back.
+      onGroupingChange: () => {},
+      onSortingChange: (updater) => {
+        setTimeout(() => {
+          sorting = functionalUpdate(updater, sorting);
+          table.setOptions((prev) => ({ ...prev, state: { ...prev.state, sorting } }));
+        }, 300);
+      },
+    });
+    const pages = watchPages(table);
+    replyWith(
+      answer({ sorting: [{ column: 'price', direction: 'asc' }], grouping: [{ column: 'brand' }] }),
+    );
+    const { ask, reset } = setup({}, table);
+    const asked = rejection(ask('by brand, cheapest'));
+    // The answer timed out at 1 s; the rollback waits for the sorting to come back.
+    await wait(1_100);
+    pages.resetNow();
+    reset();
+    expect(await asked).toMatchObject({ code: RESET_CODE });
+    await wait(500);
+    expect(pages.log).not.toContain('after reset');
+  });
+
+  test('a table that times out after a reset is not rolled back', async () => {
+    let changes = 0;
+    let written = () => {};
+    const writing = new Promise<void>((resolve) => {
+      written = resolve;
+    });
+    const table = makeTable(DATA, COLUMNS, {
+      state: { sorting: [] },
+      onSortingChange: () => {
+        changes += 1;
+        written();
+      },
+    });
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const { ask, reset } = setup({}, table);
+    const asked = rejection(ask('cheapest'));
+    await writing;
+    reset();
+    expect(await asked).toMatchObject({ code: RESET_CODE });
+    await wait(1_200);
+    expect(changes).toBe(1);
+  });
+
+  test('a reset while the undo waits for the table stops it before TanStack resets the page', async () => {
+    let sorting: SortingState = [];
+    let pagination = { pageIndex: 0, pageSize: 1 };
+    const log: string[] = [];
+    let after = false;
+    const table = makeTable(DATA, COLUMNS, {
+      state: { sorting, pagination },
+      onSortingChange: (updater) => {
+        setTimeout(() => {
+          sorting = functionalUpdate(updater, sorting);
+          table.setOptions((prev) => ({ ...prev, state: { ...prev.state, sorting } }));
+        }, 50);
+      },
+      onPaginationChange: (updater) => {
+        log.push(after ? 'after reset' : 'before reset');
+        pagination = functionalUpdate(updater, pagination);
+        table.setOptions((prev) => ({ ...prev, state: { ...prev.state, pagination } }));
+      },
+    });
+    table.getRowModel();
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const assistant = createTableAssistant(table, { url: '/api/prompt' });
+    await assistant.ask('cheapest');
+    table.getRowModel();
+    expect(assistant.undo()).toBe(true);
+    await wait(20);
+    // While the undo waits for the sorting, the user turns to page three, then starts afresh.
+    table.setPagination({ pageIndex: 2, pageSize: 1 });
+    after = true;
+    assistant.reset();
+    await wait(150);
+    // Reading the rows after the sorting changed back would send the table to its first page.
+    expect(log).not.toContain('after reset');
+    expect(pagination.pageIndex).toBe(2);
+  });
+
+  test('a reset just after an undo began stops it before it puts the page back', async () => {
+    const table = makeTable(DATA, COLUMNS, {
+      initialState: { pagination: { pageIndex: 1, pageSize: 2 } },
+    });
+    table.getRowModel();
+    const pages = watchPages(table);
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const assistant = createTableAssistant(table, { url: '/api/prompt' });
+    await assistant.ask('cheapest');
+    table.getRowModel();
+    expect(assistant.undo()).toBe(true);
+    // Runs before the undo's last wait ends.
+    setTimeout(() => {
+      pages.resetNow();
+      assistant.reset();
+    }, 0);
+    await wait();
+    expect(pages.log).not.toContain('after reset');
+  });
+
+  test('an undo followed at once by a reset writes nothing after it', async () => {
+    const table = makeTable(DATA, COLUMNS, {
+      initialState: { pagination: { pageIndex: 1, pageSize: 2 } },
+    });
+    const pages = watchPages(table);
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const assistant = createTableAssistant(table, { url: '/api/prompt' });
+    table.getRowModel();
+    await assistant.ask('cheapest');
+    expect(assistant.undo()).toBe(true);
+    pages.resetNow();
+    assistant.reset();
+    await wait();
+    // The undo's own change happened before the reset; its page step, which would follow, does not.
+    expect(table.store.get().sorting).toEqual([]);
+    expect(pages.log).not.toContain('after reset');
+    expect(assistant.canUndo).toBe(false);
+  });
+
+  test.each([
+    ['getToken', (gate: Promise<void>) => ({ getToken: () => gate.then(() => 'tok') })],
+    ['headers', (gate: Promise<void>) => ({ headers: () => gate.then(() => ({ 'x-a': '1' })) })],
+  ] as const)('a reset during a slow %s sends nothing', async (_, options) => {
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const { ask, reset } = setup(options(gate));
+    const asked = rejection(ask('q'));
+    reset();
+    expect(await asked).toMatchObject({ code: RESET_CODE });
+    open();
+    await wait();
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe('every rejection is a GridsayError', () => {
+  test('a headers function that throws', async () => {
+    const thrown = new Error('session store unavailable');
+    const { ask } = setup({
+      headers: () => {
+        throw thrown;
+      },
+    });
+    const error = await rejection(ask('q'));
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({ message: INVALID_ANSWER, code: UNEXPECTED_ERROR_CODE });
+    expect((error as GridsayError).cause).toBe(thrown);
+  });
+
+  test('a table TanStack cannot build', async () => {
+    const helper = createColumnHelper<typeof features, Row>();
+    const table = constructTable({
+      features,
+      // @ts-expect-error an accessor function needs an id or a string header
+      columns: [helper.accessor((row) => row.price, { header: () => 'Unit price' })],
+      data: DATA,
+      getRowId: (row) => row.id,
+      defaultColumn: assistantColumn,
+    });
+    const error = await rejection(createTableAssistant(table, { url: '/api/prompt' }).ask('q'));
+    expect(error).toMatchObject({ message: INVALID_ANSWER, code: UNEXPECTED_ERROR_CODE });
+    expect((error as GridsayError).cause).toBeInstanceOf(Error);
+    expect(sent).toHaveLength(0);
+  });
+});
+
+// The gateway's codes (`errorCodeSchema` on the server).
+const GATEWAY = [
+  'invalid_request',
+  'invalid_api_key',
+  'origin_not_allowed',
+  'unauthorized',
+  'unauthenticated_user',
+  'forbidden',
+  'not_found',
+  'rate_limited',
+  'quota_exceeded',
+  'billing_limit_exceeded',
+  'query_not_understood',
+  'context_too_large',
+  'upstream_unavailable',
+  'internal_error',
+  'version_conflict',
+  'action_refused',
+];
+
+test("every exported code is lower snake case, and only the sign-in one is the gateway's", () => {
+  const codes = Object.fromEntries(Object.entries(api).filter(([name]) => name.endsWith('_CODE')));
+  expect(codes).toEqual({
+    UNAUTHENTICATED_USER_CODE: 'unauthenticated_user',
+    CONNECTION_FAILED_CODE: 'connection_failed',
+    NOT_JSON_CODE: 'not_json',
+    INVALID_ANSWER_CODE: 'invalid_answer',
+    UNEXPECTED_ERROR_CODE: 'unexpected_error',
+    CANNOT_APPLY_CODE: 'cannot_apply',
+    RESET_CODE: 'reset',
+  });
+  for (const [name, code] of Object.entries(codes)) {
+    expect(code).toMatch(/^[a-z]+(_[a-z]+)*$/);
+    // Shared on purpose: "not signed in" is one code, whether the helper or the gateway finds it.
+    if (name === 'UNAUTHENTICATED_USER_CODE') expect(GATEWAY).toContain(code);
+    else expect(GATEWAY).not.toContain(code);
+  }
 });

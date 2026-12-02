@@ -1,10 +1,13 @@
 import {
+  CANNOT_APPLY_CODE,
   CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
   GridsayError,
   INVALID_ANSWER,
   type PromptData,
   type PromptRequest,
   type RequestOptions,
+  UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
 import { type ColumnInfo, readColumns, readContext, readFeatures, readSnapshot } from './describe';
@@ -12,22 +15,35 @@ import {
   type AssistantFilterValue,
   assistantFilter,
   compileFilter,
+  OPERATORS,
   type StoredFilter,
 } from './filter';
 import { assistantSort } from './sort';
 import type { AssistantTable, TableRow, TableSlices } from './types';
 
 export {
+  CANNOT_APPLY_CODE,
   CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
   GridsayError,
   INVALID_ANSWER,
+  INVALID_ANSWER_CODE,
   NOT_JSON,
+  NOT_JSON_CODE,
   SIGN_IN,
+  UNAUTHENTICATED_USER_CODE,
+  UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 export { type AssistantFilterValue, assistantFilter, type ColumnType } from './filter';
 export { assistantGroupedRowModel } from './group';
 export { assistantSort } from './sort';
 export type { AssistantColumnMeta, AssistantTable } from './types';
+
+/** `ask` rejects with this, code `RESET_CODE`, when `reset()` was called before its answer arrived. */
+export const RESET = 'The conversation was reset before this answer arrived.';
+export const RESET_CODE = 'reset';
+/** `ask` rejects with this, code `CANNOT_APPLY_CODE`, when the table cannot take the answer. */
+export const CANNOT_APPLY = 'This answer could not be applied to the table.';
 
 export type TableAssistantOptions = RequestOptions & {
   /** Where the prompt is posted: your own proxy route, or the Gridsay gateway. */
@@ -35,15 +51,27 @@ export type TableAssistantOptions = RequestOptions & {
 };
 
 export type TableAssistant = {
-  /** Answers the question on the table. Rejects with a sentence for the user; the table is then unchanged. */
+  /**
+   * Answers the question on the table. Rejects with a `GridsayError`; an answer the table cannot
+   * take is not applied, or is taken back. After `reset()`, a part already applied stays.
+   */
   ask: (question: string) => Promise<void>;
   /**
    * Puts back what the last answer changed, leaving the rest of the table as it is now.
-   * Returns false when there is nothing to undo.
+   * Returns false, doing nothing, when there is nothing to undo or a question is pending.
    */
   undo: () => boolean;
-  /** True when there is an applied answer to undo. A refusal leaves it unchanged. */
+  /**
+   * True when there is an applied answer to undo and no question is pending. A refusal leaves the
+   * answer to undo as it was.
+   */
   readonly canUndo: boolean;
+  /**
+   * Starts a new conversation and forgets what `undo` would put back; the table stays as it is.
+   * A question still waiting for its answer rejects with `RESET` and changes the table no further.
+   * A request already sent is not cancelled: the server may still answer it, and charge for it.
+   */
+  reset: () => void;
 };
 
 /**
@@ -61,9 +89,24 @@ export const assistantColumn = {
 const SETTLE_TIMEOUT = 1_000;
 const KEYS = ['columnFilters', 'globalFilter', 'sorting', 'grouping', 'rowSelection'] as const;
 
-const fail = (): never => {
-  throw new GridsayError(INVALID_ANSWER);
-};
+function cannotApply(detail: string): never {
+  throw new GridsayError(CANNOT_APPLY, { code: CANNOT_APPLY_CODE, detail });
+}
+
+const VERBS = { filterable: 'filtered', sortable: 'sorted', groupable: 'grouped' } as const;
+
+/** The column `id` names, or a throw naming the part of the answer when it cannot be used for it. */
+function usable(
+  part: string,
+  id: string,
+  column: ColumnInfo | undefined,
+  can: keyof typeof VERBS,
+): ColumnInfo {
+  const name = JSON.stringify(id);
+  if (!column) return cannotApply(`${part}: no column ${name}`);
+  if (!column[can]) return cannotApply(`${part}: column ${name} cannot be ${VERBS[can]}`);
+  return column;
+}
 
 /** A singleSelect filter names an option by its label; the table holds its value. */
 function storedValue(column: ColumnInfo, value: StoredFilter['value']): StoredFilter['value'] {
@@ -89,19 +132,31 @@ function filterEntries(filters: StoredFilter[], or: boolean) {
   });
 }
 
-/** The state the answer sets, or a throw when the table cannot take all of it. */
+/** The state the answer sets, or a `CANNOT_APPLY` naming what the table cannot take. */
 function plan(table: AssistantTable, data: PromptData): TableSlices {
-  if (Object.keys(data.aggregation).length > 0 || 'columns' in data.pivoting || data.chart) fail();
+  if (Object.keys(data.aggregation).length > 0) cannotApply('aggregation: not supported');
+  if ('columns' in data.pivoting) cannotApply('pivoting: not supported');
+  if (data.chart) cannotApply('chart: not supported');
   const on = readFeatures(table);
   const columns = new Map(readColumns(table).map((column) => [column.id, column]));
   const next: TableSlices = {};
 
   const filters = data.filters.map((filter): StoredFilter => {
-    const column = columns.get(filter.column);
-    if (!column?.filterable) return fail();
+    const column = usable('filters', filter.column, columns.get(filter.column), 'filterable');
     const stored = { ...filter, value: storedValue(column, filter.value), type: column.type };
-    // Throws where the grid could not apply the filter either.
-    compileFilter(stored);
+    try {
+      // Throws where the grid could not apply the filter either.
+      compileFilter(stored);
+    } catch {
+      // Never the value: it comes from the user's question and would reach error trackers.
+      const name = `column ${JSON.stringify(column.id)} (${column.type})`;
+      const operator = JSON.stringify(filter.operator);
+      cannotApply(
+        OPERATORS[column.type].includes(filter.operator)
+          ? `filters: ${name} cannot take that value for ${operator}`
+          : `filters: ${name} has no operator ${operator}`,
+      );
+    }
     return stored;
   });
   if (on.filtering) {
@@ -110,7 +165,9 @@ function plan(table: AssistantTable, data: PromptData): TableSlices {
     if (table.setGlobalFilter) next.globalFilter = undefined;
   }
 
-  if (data.sorting.some((sort) => !columns.get(sort.column)?.sortable)) fail();
+  for (const sort of data.sorting) {
+    usable('sorting', sort.column, columns.get(sort.column), 'sortable');
+  }
   if (on.sorting) {
     next.sorting = data.sorting.map((sort) => ({
       id: sort.column,
@@ -118,10 +175,12 @@ function plan(table: AssistantTable, data: PromptData): TableSlices {
     }));
   }
 
-  if (data.grouping.some((group) => !columns.get(group.column)?.groupable)) fail();
+  for (const group of data.grouping) {
+    usable('grouping', group.column, columns.get(group.column), 'groupable');
+  }
   if (on.grouping) next.grouping = data.grouping.map((group) => group.column);
 
-  if (data.select > 0 && !on.selection) fail();
+  if (data.select > 0 && !on.selection) cannotApply('select: row selection is off');
   return next;
 }
 
@@ -157,7 +216,8 @@ async function settle(table: AssistantTable, target: TableSlices) {
     return KEYS.every((key) => !(key in target) || same(state[key], target[key]));
   };
   while (!shows()) {
-    if (Date.now() > deadline) fail();
+    if (Date.now() > deadline)
+      cannotApply('state: the table did not show the answer within 1 second');
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
@@ -167,14 +227,18 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 /**
  * Puts `before` back. A change to filters, sorting or grouping sends the table to its first page
  * and folds its rows once its row models recompute, so the page and the expanded rows go back after.
+ * Stops at the first wait after which `live` is false (a reset).
  */
-async function restore(table: AssistantTable, before: TableSlices) {
+async function restore(table: AssistantTable, before: TableSlices, live: () => boolean) {
+  if (!live()) return;
   write(table, before);
   try {
     await settle(table, before);
   } catch {}
+  if (!live()) return;
   table.getRowModel();
   await tick();
+  if (!live()) return;
   if (before.pagination) table.setPagination?.({ ...before.pagination });
   const { expanded } = before;
   if (expanded !== undefined) table.setExpanded?.(expanded === true ? true : { ...expanded });
@@ -199,30 +263,47 @@ function firstRows(table: AssistantTable, count: number) {
   return selection;
 }
 
-/** Applies all of the answer or none of it, and returns the state it replaced. */
-async function apply(table: AssistantTable, data: PromptData): Promise<TableSlices> {
-  let next: TableSlices;
-  try {
-    next = plan(table, data);
-  } catch {
-    return fail();
-  }
+/**
+ * Applies all of the answer or none of it, and returns the state it replaced. Once `live` is false
+ * (a reset), it writes nothing more, not even to put the view back.
+ */
+async function apply(
+  table: AssistantTable,
+  data: PromptData,
+  live: () => boolean,
+): Promise<TableSlices> {
+  const next = plan(table, data);
   const before = pick(table, { ...next, ...(data.select > 0 ? { rowSelection: {} } : {}) });
   try {
     write(table, next);
     await settle(table, next);
-    if (data.select > 0) {
+    if (data.select > 0 && live()) {
       const selected = { rowSelection: firstRows(table, data.select) };
       write(table, selected);
       await settle(table, selected);
     }
-  } catch {
+  } catch (cause) {
     try {
-      await restore(table, before);
+      await restore(table, before, live);
     } catch {}
-    return fail();
+    if (cause instanceof GridsayError) throw cause;
+    throw new GridsayError(CANNOT_APPLY, {
+      code: CANNOT_APPLY_CODE,
+      detail: 'state: the table threw on the answer',
+      cause,
+    });
   }
   return before;
+}
+
+/** A promise that rejects with `RESET` when tripped, for every question asked before it was. */
+function tripwire() {
+  let trip = () => {};
+  const tripped = new Promise<never>((_, reject) => {
+    trip = () => reject(new GridsayError(RESET, { code: RESET_CODE }));
+  });
+  tripped.catch(() => undefined);
+  return { trip, tripped };
 }
 
 /** True when the table could filter but no column has the plugin's filter function. */
@@ -247,8 +328,17 @@ export function createTableAssistant(
   let last: TableSlices | undefined;
   let queue: Promise<unknown> = Promise.resolve();
   let warned = false;
+  // `reset()` starts a new generation; a question from an older one must not touch anything.
+  let generation = 0;
+  let wire = tripwire();
+  // Questions of this generation not yet settled; undo waits until there are none.
+  let pending = 0;
 
-  async function send(query: string) {
+  async function send(query: string, live: () => boolean) {
+    const stale = () => {
+      if (!live()) throw new GridsayError(RESET, { code: RESET_CODE });
+    };
+    stale();
     if (!warned && unwired(table)) {
       warned = true;
       console.warn(
@@ -269,35 +359,63 @@ export function createTableAssistant(
       headers: await requestHeaders(options),
       body: JSON.stringify(body),
     };
+    stale();
     let response: Response;
     try {
       response = await fetch(options.url, init);
     } catch (cause) {
-      throw new GridsayError(CONNECTION_FAILED, { cause });
+      throw new GridsayError(CONNECTION_FAILED, { code: CONNECTION_FAILED_CODE, cause });
     }
     const data = await readResponse(response);
+    stale();
     conversationId = data.conversationId;
-    last = await apply(table, data);
+    const before = await apply(table, data, live);
+    stale();
+    last = before;
   }
 
   return {
     get canUndo() {
-      return last !== undefined;
+      return last !== undefined && pending === 0;
     },
     // One question at a time, so a follow-up is read from the table after the previous answer is on it.
     ask(question) {
-      const result = queue.then(() => send(question));
+      const own = generation;
+      const live = () => own === generation;
+      const result = queue
+        .then(() => send(question, live))
+        .catch((cause: unknown) => {
+          if (cause instanceof GridsayError) throw cause;
+          throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
+        });
       queue = result.catch(() => undefined);
-      return result;
+      pending += 1;
+      return Promise.race([result, wire.tripped]).finally(() => {
+        if (live()) pending -= 1;
+      });
     },
     undo() {
-      if (!last) return false;
+      // While a question is pending, its answer would land on top of what undo puts back.
+      if (!last || pending > 0) return false;
       const before = last;
       last = undefined;
       write(table, before);
+      const own = generation;
       // The page and the expanded rows follow; a question asked meanwhile waits for them.
-      queue = queue.then(() => restore(table, before)).catch(() => undefined);
+      queue = queue
+        .then(() => restore(table, before, () => own === generation))
+        .catch(() => undefined);
       return true;
+    },
+    reset() {
+      generation += 1;
+      conversationId = undefined;
+      last = undefined;
+      pending = 0;
+      // A new question does not wait for an answer nobody will use.
+      queue = Promise.resolve();
+      wire.trip();
+      wire = tripwire();
     },
   };
 }

@@ -1,14 +1,19 @@
 import type { PromptData, PromptRequest } from '@gridsay/core';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fakeGrid } from './fake-grid';
+import * as api from './index';
 import {
   CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
   createPromptResolver,
   GridsayError,
   INVALID_ANSWER,
+  INVALID_ANSWER_CODE,
   NOT_JSON,
+  NOT_JSON_CODE,
   type PromptResolverOptions,
   SIGN_IN,
+  UNAUTHENTICATED_USER_CODE,
 } from './index';
 
 const answer = (patch: Partial<PromptData> = {}): PromptData => ({
@@ -122,7 +127,10 @@ describe('request', () => {
         throw new Error('expired');
       },
     });
-    await expect(throwing('q', '[]')).rejects.toThrow(SIGN_IN);
+    await expect(throwing('q', '[]')).rejects.toMatchObject({
+      message: SIGN_IN,
+      code: UNAUTHENTICATED_USER_CODE,
+    });
     expect(sent).toHaveLength(0);
     fetch.mockRestore();
   });
@@ -149,14 +157,20 @@ describe('response', () => {
   ])('rejects %s with a readable message', async (_name, body) => {
     const fetch = mockFetch();
     reply = () => json(body);
-    await expect(resolver()('q', '[]')).rejects.toThrow(INVALID_ANSWER);
+    await expect(resolver()('q', '[]')).rejects.toMatchObject({
+      message: INVALID_ANSWER,
+      code: INVALID_ANSWER_CODE,
+    });
     fetch.mockRestore();
   });
 
   test('rejects a body that is not JSON', async () => {
     const fetch = mockFetch();
     reply = () => new Response('<!doctype html>Bad gateway', { status: 502 });
-    await expect(resolver()('q', '[]')).rejects.toThrow(NOT_JSON);
+    await expect(resolver()('q', '[]')).rejects.toMatchObject({
+      message: NOT_JSON,
+      code: NOT_JSON_CODE,
+    });
     fetch.mockRestore();
   });
 
@@ -182,7 +196,10 @@ describe('response', () => {
     const failing = stubFetch(async () => {
       throw new TypeError('Failed to fetch');
     });
-    await expect(resolver()('q', '[]')).rejects.toThrow(CONNECTION_FAILED);
+    await expect(resolver()('q', '[]')).rejects.toMatchObject({
+      message: CONNECTION_FAILED,
+      code: CONNECTION_FAILED_CODE,
+    });
     failing.mockRestore();
 
     const fetch = mockFetch();
@@ -381,4 +398,59 @@ describe('adapting answers', () => {
     expect(api.state.aggregation.model).toEqual({ rating: 'avg' });
     fetch.mockRestore();
   });
+});
+
+test('a headers function that throws rejects with a GridsayError, never its own text', async () => {
+  const fetch = mockFetch();
+  const thrown = new Error('session store unavailable');
+  const onPrompt = resolver({
+    headers: () => {
+      throw thrown;
+    },
+  });
+  const error = await onPrompt('q', '[]').catch((caught: unknown) => caught);
+  // The grid shows the rejection's message to the user as it is.
+  expect(error).toBeInstanceOf(GridsayError);
+  expect(error).toMatchObject({ message: INVALID_ANSWER, code: 'unexpected_error' });
+  expect((error as GridsayError).message).not.toContain('session store');
+  expect((error as GridsayError).cause).toBe(thrown);
+  expect(sent).toHaveLength(0);
+  fetch.mockRestore();
+});
+
+// The gateway's codes (`errorCodeSchema` on the server).
+const GATEWAY = [
+  'invalid_request',
+  'invalid_api_key',
+  'origin_not_allowed',
+  'unauthorized',
+  'unauthenticated_user',
+  'forbidden',
+  'not_found',
+  'rate_limited',
+  'quota_exceeded',
+  'billing_limit_exceeded',
+  'query_not_understood',
+  'context_too_large',
+  'upstream_unavailable',
+  'internal_error',
+  'version_conflict',
+  'action_refused',
+];
+
+test("every exported code is lower snake case, and only the sign-in one is the gateway's", () => {
+  const codes = Object.fromEntries(Object.entries(api).filter(([name]) => name.endsWith('_CODE')));
+  expect(codes).toEqual({
+    UNAUTHENTICATED_USER_CODE: 'unauthenticated_user',
+    CONNECTION_FAILED_CODE: 'connection_failed',
+    NOT_JSON_CODE: 'not_json',
+    INVALID_ANSWER_CODE: 'invalid_answer',
+    UNEXPECTED_ERROR_CODE: 'unexpected_error',
+  });
+  for (const [name, code] of Object.entries(codes)) {
+    expect(code).toMatch(/^[a-z]+(_[a-z]+)*$/);
+    // Shared on purpose: "not signed in" is one code, whether the helper or the gateway finds it.
+    if (name === 'UNAUTHENTICATED_USER_CODE') expect(GATEWAY).toContain(code);
+    else expect(GATEWAY).not.toContain(code);
+  }
 });

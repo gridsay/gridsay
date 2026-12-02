@@ -1,7 +1,11 @@
 import type { PromptOptions } from './contract';
 import { GridsayError } from './error';
-
-export const SIGN_IN = 'Sign in to use the assistant.';
+import {
+  INVALID_ANSWER,
+  SIGN_IN,
+  UNAUTHENTICATED_USER_CODE,
+  UNEXPECTED_ERROR_CODE,
+} from './response';
 
 export type RequestHeaders = Record<string, string>;
 
@@ -24,10 +28,18 @@ export function promptOptionsOf(options: RequestOptions): PromptOptions {
   return promptOptions;
 }
 
-/** Fetched for every request; rejects with `SIGN_IN` when `getToken` gives nothing. */
+/**
+ * Fetched for every request. Rejects with `SIGN_IN` when `getToken` gives nothing or throws, and
+ * with `UNEXPECTED_ERROR_CODE` when `headers` throws, so its text never reaches the user.
+ */
 export async function requestHeaders(options: RequestOptions): Promise<RequestHeaders> {
   const { publishableKey, getToken } = options;
-  const extra = typeof options.headers === 'function' ? await options.headers() : options.headers;
+  let extra: RequestHeaders | undefined;
+  try {
+    extra = typeof options.headers === 'function' ? await options.headers() : options.headers;
+  } catch (cause) {
+    throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
+  }
   const result: RequestHeaders = { 'content-type': 'application/json', ...extra };
   if (publishableKey) result['x-api-key'] = publishableKey;
   if (getToken) {
@@ -35,9 +47,9 @@ export async function requestHeaders(options: RequestOptions): Promise<RequestHe
     try {
       token = await getToken();
     } catch (cause) {
-      throw new GridsayError(SIGN_IN, { cause });
+      throw new GridsayError(SIGN_IN, { code: UNAUTHENTICATED_USER_CODE, cause });
     }
-    if (!token) throw new GridsayError(SIGN_IN);
+    if (!token) throw new GridsayError(SIGN_IN, { code: UNAUTHENTICATED_USER_CODE });
     result.authorization = `Bearer ${token}`;
   }
   return result;

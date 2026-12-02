@@ -1,5 +1,15 @@
 export type * from './contract';
 export { GridsayError } from './error';
 export type { RequestHeaders, RequestOptions } from './request';
-export { SIGN_IN } from './request';
-export { CONNECTION_FAILED, INVALID_ANSWER, NOT_JSON } from './response';
+export {
+  CANNOT_APPLY_CODE,
+  CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
+  INVALID_ANSWER,
+  INVALID_ANSWER_CODE,
+  NOT_JSON,
+  NOT_JSON_CODE,
+  SIGN_IN,
+  UNAUTHENTICATED_USER_CODE,
+  UNEXPECTED_ERROR_CODE,
+} from './response';
