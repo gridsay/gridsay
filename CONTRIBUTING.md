@@ -35,3 +35,7 @@ By contributing you agree that your contribution is licensed under the MIT licen
 
 The Release workflow is not enabled yet: it does nothing until the repository variable
 `RELEASE_ENABLED` is `true`.
+
+`@gridsay/cli` is `private` until its own release, so `changeset publish` skips it while CI still
+builds and tests it. To release it: remove `"private": true` from `packages/cli/package.json`
+(it is at 0.0.0), add a changeset with a `minor` bump for it, and release as above.

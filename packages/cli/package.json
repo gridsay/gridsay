@@ -1,6 +1,7 @@
 {
   "name": "@gridsay/cli",
   "version": "0.0.0",
+  "private": true,
   "description": "Connect a project to Gridsay: sign in through your browser, create a secret key and set up the server route.",
   "keywords": [
     "gridsay",
