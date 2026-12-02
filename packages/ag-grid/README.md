@@ -7,7 +7,7 @@ Your users ask the grid in plain words: "orders over 500 from Germany, newest fi
 ## Before you start
 
 - **AG Grid 36.x.** This is written for 36.x and checked against AG Grid 36.0.0 and the newest 36.x. Older versions are not tested.
-- **Your own AG Grid Enterprise licence.** AG Grid's AI features need it. Trying it on your own machine works without one: AG Grid prints a notice in the console and shows no watermark on localhost. Anything else, such as a deployed app, needs your licence key.
+- **Your own AG Grid Enterprise licence.** AG Grid's AI features need it. Without a licence key, AG Grid prints a notice in the console and may show a watermark.
 - **A Gridsay secret key.** Create one in the Gridsay console, under Keys. It stays on your server.
 
 ## From nothing to a first answer
@@ -187,7 +187,7 @@ From the helper itself, with no gateway involved. Each code is exported as `<NAM
 |---|---|---|---|
 | `no_schema` | `NO_SCHEMA`: "The assistant can't read this grid's schema. Register AiToolkitModule and GridStateModule." | The grid gave no schema. Nothing was sent. | Register both modules (step 2). |
 | `no_state` | `NO_STATE`: "The assistant can't read this grid's state. Register AiToolkitModule and GridStateModule." | The grid gave no state. Nothing was sent. | Register both modules (step 2). |
-| `cannot_apply` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | The grid refused the answer in `setState` and was put back as it was. What the grid threw is in `error.cause`. | Ask again. If it repeats, read `error.cause`. |
+| `cannot_apply` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | The grid refused the answer in `setState` and was put back as it was, or (from `undo`) refused the state undo puts back. What the grid threw is in `error.cause`. | Ask again. If it repeats, read `error.cause`. |
 | `unauthenticated_user` | `UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route's own sentence) | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. | Sign the user in, or fix `getToken` or your route's sign-in check. |
 | `unexpected_error` | `INVALID_ANSWER` | Your `headers` function threw. What it threw is in `error.cause`. | Fix `headers`. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request did not get an answer, or the answer was cut off. `error.status` is set when a response arrived. | Check that your route is running, then ask again. |
@@ -203,6 +203,7 @@ A 401 from your own route has status 401 and code `unauthenticated_user`, unless
 - **An answer that changes nothing leaves the grid alone.** `setState` is not called, and the sentence says why.
 - **A grid that rejects the answer** is put back as it was, and `ask` rejects with `cannot_apply`.
 - **`undo` puts back the sections the last answer changed**, leaving scroll, selection and anything else as they are now. It undoes one answer; it does not stack.
+- **`undo` after a failed question** puts back the last answer that was applied, since a failed one changed nothing. When the grid refuses what `undo` puts back, `undo` rejects with `cannot_apply`, and the answer can still be undone.
 - **What is sent**: the question, the grid's schema and state, and, only if you ask for them in `schema.columns`, column descriptions and set values, which come from your rows. The helper does not read your row data.
 
 ## Pivot mode
@@ -210,6 +211,10 @@ A 401 from your own route has status 401 and code `unauthenticated_user`, unless
 In pivot mode AG Grid builds the schema from the pivot result columns and, when they cannot group or pivot, leaves out `pivot` and `rowGroup`. The helper sends those two sections as it last read them outside pivot mode, keeping only the columns the grid still has and that still allow grouping or pivoting. So "turn the pivot off" and "start over" work.
 
 What it cannot do: in pivot mode, filters, visibility and widths name only the pivot result columns. A grid that opens in pivot mode has no earlier sections until it leaves pivot mode once.
+
+## Versioning
+
+`@gridsay/ag-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly; a core change that alters anything this package exports (types, `GridsayError`, codes, sentences) ships as a new major of `@gridsay/ag-grid`.
 
 ## Licence and attribution
 

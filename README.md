@@ -25,7 +25,7 @@ their APIs may change before 1.0.
 |---|---|---|
 | [`examples/mui-x-data-grid`](examples/mui-x-data-grid) | `DataGridPremium` with the AI Assistant, answered through a Next.js route | Commercial: your own MUI X licence, or MUI's watermark shows |
 | [`examples/tanstack-table`](examples/tanstack-table) | A TanStack Table with a question box and undo | None (MIT) |
-| [`examples/ag-grid`](examples/ag-grid) | AG Grid Enterprise with an ask panel, history and undo | Commercial: your own AG Grid Enterprise licence (testing on your own machine needs none) |
+| [`examples/ag-grid`](examples/ag-grid) | AG Grid Enterprise with an ask panel, history and undo | Commercial: your own AG Grid Enterprise licence |
 
 Each example is a Next.js app. It needs a Gridsay **secret** key in `.env.local`
 (see its `.env.example`) and runs with `pnpm dev` from its directory. Its server route refuses

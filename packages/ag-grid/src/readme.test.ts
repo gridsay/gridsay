@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import * as core from '@gridsay/core';
@@ -39,6 +39,11 @@ const blocks = [...readme.matchAll(/```(\w*)\n([\s\S]*?)```/g)].map((match) => (
   code: match[2] ?? '',
 }));
 const codeBlocks = blocks.filter((block) => ['ts', 'tsx', 'js', 'jsx'].includes(block.lang));
+
+/** False after `pnpm install --filter=!@gridsay/example-ag-grid`, which leaves out AG Grid Enterprise. */
+const exampleInstalled = existsSync(
+  new URL('../../../examples/ag-grid/node_modules/', import.meta.url),
+);
 
 /**
  * Whether a name appears in the type declarations of a package the example installs. Never loads
@@ -95,7 +100,7 @@ describe('code blocks', () => {
             const exists = type ? typeExports.has(name) : name in helper;
             expect(exists, `${name} is not exported by @gridsay/ag-grid`).toBe(true);
           }
-        } else {
+        } else if (exampleInstalled) {
           for (const { name } of names) {
             expect(declared(source, name), `${name} is not declared by ${source}`).toBe(true);
           }
@@ -389,18 +394,32 @@ describe('what the README must say, and must not', () => {
     const text = squash(readme);
     expect(text).toContain("AG Grid's AI features need it");
     expect(text).toContain('own AG Grid Enterprise licence');
-    expect(text).toContain('prints a notice in the console and shows no watermark on localhost');
+    expect(text).toContain(
+      'Without a licence key, AG Grid prints a notice in the console and may show a watermark.',
+    );
     expect(text).toContain('AG Grid 36.x');
     expect(text).toContain('checked against AG Grid 36.0.0 and the newest 36.x');
     expect(text).not.toContain('tested on');
+    expect(text).not.toMatch(/works without one|needs none/);
+    expect(squash(texts['README.md'])).not.toMatch(/needs none/);
     for (const name of [
       'packages/ag-grid/README.md',
       'examples/ag-grid/README.md',
       'examples/ag-grid/.env.example',
     ] as const) {
-      expect(texts[name], name).not.toMatch(/(?<!no )watermark/i);
+      expect(texts[name], name).not.toMatch(/no watermark|watermark on localhost/i);
     }
     expect(read('../../../examples/ag-grid/src/app.tsx')).not.toMatch(/watermark/i);
+  });
+
+  test('the versioning rule is stated, and core is pinned exactly on publish', () => {
+    expect(squash(readme)).toContain(
+      '`@gridsay/ag-grid` follows semver from 1.0.0. It pins `@gridsay/core` exactly; a core change that alters anything this package exports (types, `GridsayError`, codes, sentences) ships as a new major of `@gridsay/ag-grid`.',
+    );
+    // pnpm publishes `workspace:*` as the exact version; `workspace:^` or `~` would be a range.
+    expect(JSON.parse(texts['packages/ag-grid/package.json']).dependencies).toEqual({
+      '@gridsay/core': 'workspace:*',
+    });
   });
 
   test('the npm README links only to the status page, the product page and the example', () => {
