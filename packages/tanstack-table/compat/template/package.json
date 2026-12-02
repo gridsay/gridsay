@@ -1,0 +1,24 @@
+{
+  "name": "tanstack-install-smoke",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --environment happy-dom",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@tanstack/react-table": "latest",
+    "@tanstack/table-core": "latest",
+    "react": "latest",
+    "react-dom": "latest"
+  },
+  "devDependencies": {
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "happy-dom": "latest",
+    "typescript": "latest",
+    "vite": "latest",
+    "vitest": "latest"
+  }
+}
