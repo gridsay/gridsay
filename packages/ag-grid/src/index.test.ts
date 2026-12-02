@@ -437,20 +437,19 @@ describe('module diagnostics', () => {
 });
 
 describe('errors', () => {
-  test("a GridsayError that keeps the gateway's code and status", async () => {
-    const fetch = mockFetch();
-    reply = () =>
-      json(
-        { ok: false, message: 'Not allowed here.', code: 'origin_not_allowed', statusCode: 403 },
-        403,
-      );
-    const error = await setup()
-      .ask('q')
-      .catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(GridsayError);
-    expect(error).toMatchObject({ code: 'origin_not_allowed', status: 403 });
-    fetch.mockRestore();
-  });
+  test.each(['origin_not_allowed', 'a_code_this_helper_does_not_know'])(
+    "a GridsayError that keeps the gateway's code %s, status and sentence",
+    async (code) => {
+      const fetch = mockFetch();
+      reply = () => json({ ok: false, message: 'Not allowed here.', code, statusCode: 403 }, 403);
+      const { ask, grid } = setup();
+      const error = await ask('q').catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(GridsayError);
+      expect(error).toMatchObject({ message: 'Not allowed here.', code, status: 403 });
+      expect(grid.sets).toHaveLength(0);
+      fetch.mockRestore();
+    },
+  );
 
   test('a failed connection', async () => {
     const fetch = stubFetch(async () => {
@@ -696,6 +695,35 @@ describe('undo', () => {
     await ask('two');
     await undo();
     expect(grid.state.sort).toEqual({ sortModel: [{ colId: 'price', sort: 'asc' }] });
+    fetch.mockRestore();
+  });
+
+  test('after a failed question, puts back the last answer that was applied', async () => {
+    const fetch = mockFetch();
+    reply = (index) =>
+      index === 0 ? json({ ok: true, data: answer() }) : json({ ok: false, message: 'No.' }, 502);
+    const { ask, undo, grid } = setup();
+    await ask('one');
+    const pending = ask('two');
+    const undone = undo();
+    await expect(pending).rejects.toThrow('No.');
+    expect(await undone).toBe(true);
+    expect(grid.state.sort).toEqual({ sortModel: [] });
+    fetch.mockRestore();
+  });
+
+  test('a grid that refuses the undo rejects with cannot_apply, and it can be undone again', async () => {
+    const fetch = mockFetch();
+    const { ask, undo, grid } = setup();
+    await ask('q');
+    grid.failSetState = true;
+    const error = await undo().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({ message: INVALID_ANSWER, code: CANNOT_APPLY_CODE });
+    expect((error as Error).cause).toEqual(new Error('bad state'));
+    grid.failSetState = false;
+    expect(await undo()).toBe(true);
+    expect(grid.state.sort).toEqual({ sortModel: [] });
     fetch.mockRestore();
   });
 

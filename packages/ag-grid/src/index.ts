@@ -50,7 +50,8 @@ export type AgGridAssistant = {
   ask: (question: string) => Promise<string>;
   /**
    * Puts back what the last answer changed, leaving every other part of the grid as it is now.
-   * Waits for earlier asks and undos, then resolves false when there is nothing to undo.
+   * Waits for earlier asks and undos, then resolves false when there is nothing to undo. Rejects
+   * with a `GridsayError`, code `CANNOT_APPLY_CODE`, when the grid refuses it.
    */
   undo: () => Promise<boolean>;
 };
@@ -202,7 +203,11 @@ export function createAgGridAssistant(
       return enqueue(() => {
         if (!last) return false;
         const { before, ignore } = last;
-        apply(before, ignore);
+        try {
+          apply(before, ignore);
+        } catch (cause) {
+          throw new GridsayError(INVALID_ANSWER, { code: CANNOT_APPLY_CODE, cause });
+        }
         last = undefined;
         return true;
       });
