@@ -1,5 +1,6 @@
 import {
   CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
   GridsayError,
   type PromptRequest,
   type RequestHeaders,
@@ -11,10 +12,14 @@ import { readSnapshot } from './snapshot';
 
 export {
   CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
   GridsayError,
   INVALID_ANSWER,
+  INVALID_ANSWER_CODE,
   NOT_JSON,
+  NOT_JSON_CODE,
   SIGN_IN,
+  SIGN_IN_CODE,
 } from '@gridsay/core';
 export type { PromptResolver } from './queue';
 
@@ -53,7 +58,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     try {
       response = await fetch(url, init);
     } catch (cause) {
-      throw new GridsayError(CONNECTION_FAILED, { cause });
+      throw new GridsayError(CONNECTION_FAILED, { code: CONNECTION_FAILED_CODE, cause });
     }
     const data = await readResponse(response);
     return finish(api, data);

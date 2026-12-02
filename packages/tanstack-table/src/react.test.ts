@@ -17,7 +17,10 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
 import {
   assistantColumn,
   GridsayError,
+  INVALID_ANSWER,
+  type TableAssistantOptions,
   type TableAssistantState,
+  UNEXPECTED_ERROR_CODE,
   useTableAssistant,
 } from './react';
 
@@ -52,6 +55,7 @@ const answer = (patch: Partial<PromptData> = {}): PromptData => ({
 });
 
 let current: { assistant: TableAssistantState; ids: string[] } | undefined;
+let extra: Partial<TableAssistantOptions> = {};
 
 /** A table that holds its sorting in React state, as shadcn/ui's data table does. */
 function Products() {
@@ -65,7 +69,7 @@ function Products() {
     state: { sorting },
     onSortingChange: setSorting,
   });
-  const assistant = useTableAssistant(table, { url: '/api/prompt' });
+  const assistant = useTableAssistant(table, { url: '/api/prompt', ...extra });
   current = { assistant, ids: table.getRowModel().rows.map((row) => row.id) };
   return null;
 }
@@ -83,6 +87,7 @@ afterAll(async () => {
 afterEach(async () => {
   root?.unmount();
   current = undefined;
+  extra = {};
   // Let React finish the work the unmount scheduled while the DOM globals still exist.
   await new Promise((resolve) => setTimeout(resolve, 20));
 });
@@ -311,6 +316,40 @@ test('a question in flight when reset is called resolves false, with no error, a
     expect(view().assistant.error).toBeNull();
     expect(view().assistant.failure).toBeNull();
     expect(view().assistant.canUndo).toBe(false);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test('never shows a raw error from the page to the user', async () => {
+  extra = {
+    headers: () => {
+      throw new Error('session store unavailable');
+    },
+  };
+  const view = await render();
+  expect(await view().assistant.ask('q')).toBe(false);
+  await until(() => view().assistant.failure !== null);
+  expect(view().assistant.error).toBe(INVALID_ANSWER);
+  expect(view().assistant.failure).toMatchObject({ code: UNEXPECTED_ERROR_CODE });
+  expect(view().assistant.failure?.cause).toBeInstanceOf(Error);
+});
+
+test('a question that succeeds clears the failure of the one before it', async () => {
+  const fetchSpy = reply(
+    Response.json({ ok: false, message: 'There is no colour column.' }, { status: 422 }),
+    ok(answer()),
+  );
+  const view = await render();
+  try {
+    const first = view().assistant.ask('red ones');
+    const second = view().assistant.ask('all');
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    // Let React render every update the two questions made.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(view().assistant.failure).toBeNull();
+    expect(view().assistant.error).toBeNull();
   } finally {
     fetchSpy.mockRestore();
   }

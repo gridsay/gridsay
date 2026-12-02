@@ -1,11 +1,15 @@
 import { describe, expect, test } from 'vitest';
 import {
   CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
   GridsayError,
   INVALID_ANSWER,
+  INVALID_ANSWER_CODE,
   NOT_JSON,
+  NOT_JSON_CODE,
   type PromptData,
   SIGN_IN,
+  SIGN_IN_CODE,
 } from './index';
 import { promptOptionsOf, readResponse, requestHeaders } from './internal';
 
@@ -43,6 +47,7 @@ describe('requestHeaders', () => {
   ])('rejects with the sign-in message when there is no token', async (getToken) => {
     await expect(requestHeaders({ getToken })).rejects.toThrow(SIGN_IN);
     await expect(requestHeaders({ getToken })).rejects.toBeInstanceOf(GridsayError);
+    await expect(requestHeaders({ getToken })).rejects.toMatchObject({ code: SIGN_IN_CODE });
   });
 });
 
@@ -64,11 +69,27 @@ describe('readResponse', () => {
     await expect(readResponse(response)).rejects.toThrow('Sign in to use the assistant.');
   });
 
-  test('rejects a body that is not JSON, or not an answer', async () => {
-    await expect(readResponse(new Response('<html>'))).rejects.toThrow(NOT_JSON);
-    await expect(readResponse(Response.json({ ok: true, data: {} }))).rejects.toThrow(
-      INVALID_ANSWER,
+  test('rejects a body that is not JSON, or not an answer, each with its code', async () => {
+    await expect(readResponse(new Response('<html>'))).rejects.toMatchObject({
+      message: NOT_JSON,
+      code: NOT_JSON_CODE,
+    });
+    for (const body of [{ ok: true, data: {} }, [1], { ok: false }]) {
+      await expect(readResponse(Response.json(body))).rejects.toMatchObject({
+        message: INVALID_ANSWER,
+        code: INVALID_ANSWER_CODE,
+      });
+    }
+  });
+
+  test("keeps the gateway's code when it sent no message, and sets none for a message alone", async () => {
+    await expect(
+      readResponse(Response.json({ ok: false, code: 'rate_limited' }, { status: 429 })),
+    ).rejects.toMatchObject({ message: INVALID_ANSWER, code: 'rate_limited' });
+    const error = await readResponse(Response.json({ ok: false, message: 'No.' })).catch(
+      (caught: unknown) => caught,
     );
+    expect(error).toMatchObject({ message: 'No.', code: undefined });
   });
 
   test('carries the gateway code, status, wait and detail, with the message unchanged', async () => {
@@ -127,6 +148,37 @@ describe('readResponse', () => {
     const body = new ReadableStream({
       start: (controller) => controller.error(new Error('reset')),
     });
-    await expect(readResponse(new Response(body))).rejects.toThrow(CONNECTION_FAILED);
+    await expect(readResponse(new Response(body))).rejects.toMatchObject({
+      message: CONNECTION_FAILED,
+      code: CONNECTION_FAILED_CODE,
+    });
+  });
+});
+
+describe('local codes', () => {
+  // The gateway's codes (`errorCodeSchema` on the server); a local code must never be one of them.
+  const GATEWAY = [
+    'invalid_request',
+    'invalid_api_key',
+    'origin_not_allowed',
+    'unauthorized',
+    'unauthenticated_user',
+    'forbidden',
+    'not_found',
+    'rate_limited',
+    'quota_exceeded',
+    'billing_limit_exceeded',
+    'query_not_understood',
+    'context_too_large',
+    'upstream_unavailable',
+    'internal_error',
+    'version_conflict',
+    'action_refused',
+  ];
+
+  test("are lower snake case, distinct from the messages, and not the gateway's", () => {
+    const codes = [SIGN_IN_CODE, CONNECTION_FAILED_CODE, NOT_JSON_CODE, INVALID_ANSWER_CODE];
+    expect(codes).toEqual(['sign_in', 'connection_failed', 'not_json', 'invalid_answer']);
+    for (const code of codes) expect(GATEWAY).not.toContain(code);
   });
 });

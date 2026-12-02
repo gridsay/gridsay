@@ -4,6 +4,11 @@ import { GridsayError, type GridsayErrorDetails } from './error';
 export const CONNECTION_FAILED = 'The connection was interrupted. Try again.';
 export const NOT_JSON = "The assistant couldn't respond. Try again.";
 export const INVALID_ANSWER = "The assistant couldn't complete your request. Try again.";
+export const CONNECTION_FAILED_CODE = 'connection_failed';
+export const NOT_JSON_CODE = 'not_json';
+export const INVALID_ANSWER_CODE = 'invalid_answer';
+/** Shared by the helpers that apply an answer themselves; each has its own message for it. */
+export const CANNOT_APPLY_CODE = 'cannot_apply';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -85,31 +90,37 @@ export async function readEnvelope(response: Response): Promise<Record<string, u
   try {
     text = await response.text();
   } catch (cause) {
-    throw new GridsayError(CONNECTION_FAILED, { status, cause });
+    throw new GridsayError(CONNECTION_FAILED, { code: CONNECTION_FAILED_CODE, status, cause });
   }
   let body: unknown;
   try {
     body = JSON.parse(text);
   } catch (cause) {
     // Often a route path that does not exist: the status says which.
-    throw new GridsayError(NOT_JSON, { status, cause });
+    throw new GridsayError(NOT_JSON, { code: NOT_JSON_CODE, status, cause });
   }
   if (isRecord(body) && body.ok === false) {
-    const message = isString(body.message) && body.message ? body.message : INVALID_ANSWER;
+    const sent = isString(body.message) && body.message ? body.message : undefined;
     const details: GridsayErrorDetails = { status };
     if (isString(body.code)) details.code = body.code;
+    // No sentence from the server: ours, with our code unless the server sent one.
+    else if (sent === undefined) details.code = INVALID_ANSWER_CODE;
     if (isString(body.detail)) details.detail = body.detail;
     const retryAfter = retryAfterOf(body, response);
     if (retryAfter !== undefined) details.retryAfter = retryAfter;
-    throw new GridsayError(message, details);
+    throw new GridsayError(sent ?? INVALID_ANSWER, details);
   }
-  if (!isRecord(body)) throw new GridsayError(INVALID_ANSWER, { status });
+  if (!isRecord(body)) {
+    throw new GridsayError(INVALID_ANSWER, { code: INVALID_ANSWER_CODE, status });
+  }
   return body;
 }
 
 /** Reads a prompt response; rejects with a `GridsayError` whose message an end user can read. */
 export async function readResponse(response: Response): Promise<PromptData> {
   const body = await readEnvelope(response);
-  if (!isPromptData(body.data)) throw new GridsayError(INVALID_ANSWER, { status: response.status });
+  if (!isPromptData(body.data)) {
+    throw new GridsayError(INVALID_ANSWER, { code: INVALID_ANSWER_CODE, status: response.status });
+  }
   return body.data;
 }

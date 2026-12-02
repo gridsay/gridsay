@@ -3,9 +3,10 @@ import { useCallback, useReducer, useRef, useState } from 'react';
 import {
   type AssistantTable,
   createTableAssistant,
-  RESET,
+  RESET_CODE,
   type TableAssistant,
   type TableAssistantOptions,
+  UNEXPECTED_ERROR_CODE,
 } from './index';
 
 export * from './index';
@@ -20,7 +21,8 @@ export type TableAssistantState = {
   undo: () => boolean;
   /**
    * Starts a new conversation, forgets what `undo` would put back and clears `error` and `failure`;
-   * the table stays as it is. A question still waiting for its answer never changes the table.
+   * the table stays as it is. A question still waiting for its answer changes the table no further;
+   * its request is not cancelled, so the server may still answer it, and charge for it.
    */
   reset: () => void;
   /** True when there is an applied answer to undo. A refusal leaves it unchanged. */
@@ -29,7 +31,7 @@ export type TableAssistantState = {
   pending: boolean;
   /** Why the last question was not answered, as a sentence for the user; null otherwise. */
   error: string | null;
-  /** The whole error behind `error`, with its `code`, `status`, `retryAfter` and `detail`; null otherwise. */
+  /** The whole error behind `error`: read its `code`, `status`, `retryAfter` and `detail`. */
   failure: GridsayError | null;
 };
 
@@ -61,11 +63,16 @@ export function useTableAssistant(
       setCount((n) => n + 1);
       try {
         await assistant.ask(question);
+        setFailure(null);
         return true;
       } catch (cause) {
-        if (cause instanceof GridsayError && cause.message === RESET) return false;
-        const message = cause instanceof Error && cause.message ? cause.message : INVALID_ANSWER;
-        setFailure(cause instanceof GridsayError ? cause : new GridsayError(message, { cause }));
+        if (cause instanceof GridsayError && cause.code === RESET_CODE) return false;
+        // The assistant rejects only with a GridsayError; anything else never reaches the user as is.
+        setFailure(
+          cause instanceof GridsayError
+            ? cause
+            : new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause }),
+        );
         return false;
       } finally {
         setCount((n) => n - 1);
