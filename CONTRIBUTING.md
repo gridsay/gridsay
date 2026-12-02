@@ -29,8 +29,9 @@ By contributing you agree that your contribution is licensed under the MIT licen
 
 1. Merge pull requests with their changesets into `main`.
 2. Run `pnpm version-packages` on a branch, review the version bumps and changelogs, and merge it.
-3. Run the **Release** workflow by hand from the Actions tab. It checks everything again and
-   publishes the new versions with provenance.
+3. Run the **Release** workflow by hand from the Actions tab, on `main`. It checks everything again
+   and publishes the new versions with provenance. Dispatched from any other branch, it does
+   nothing.
 
 The Release workflow is not enabled yet: it does nothing until the repository variable
 `RELEASE_ENABLED` is `true`.

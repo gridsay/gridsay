@@ -8,8 +8,8 @@ current view with each question, and checks every answer before the grid applies
 npm install @gridsay/mui-x-data-grid
 ```
 
-Peer dependency: `@mui/x-data-grid-premium` 9.18 or later. Data Grid Premium is a commercial MUI
-package: you need your own MUI X licence, and the grid shows MUI's watermark without one.
+Peer dependency: `@mui/x-data-grid-premium` 9.18 or a later 9.x release (`^9.18.0`); other major
+versions are not tested. Data Grid Premium is a commercial MUI package: you need your own MUI X licence, and the grid shows MUI's watermark without one.
 
 ## Usage
 
@@ -49,6 +49,12 @@ from the browser, pass that URL with a `publishableKey` and `getToken`; see
 | `publishableKey` | A publishable key, sent as `x-api-key`. For calling the gateway from the browser. |
 | `getToken` | Returns your end user's token, called for every request and sent as `Authorization: Bearer …`. If it throws or returns nothing, the prompt fails with "Sign in to use the assistant." and nothing is sent. |
 | `additionalContext`, `privateMode`, `referenceId` | Sent in the request's `options`, as the stock resolver sends them. |
+
+## Errors
+
+The resolver rejects with a `GridsayError`; the grid shows its `message` to your user as it is.
+To log why, wrap the resolver and read the error's `code` (such as `quota_exceeded` or
+`rate_limited`), `status` (404 when `url` is wrong), `retryAfter` and `detail`.
 
 ## What changes compared with the stock resolver
 

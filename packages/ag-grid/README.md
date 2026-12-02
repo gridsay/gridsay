@@ -5,9 +5,9 @@ The Gridsay adapter for AG Grid's AI Toolkit (AG Grid Enterprise, 34.3 and later
 schema and the grid's state, posts them with the question, applies the answer with `setState`,
 and gives you the sentence to show.
 
-> **Early access.** The Gridsay endpoint for AG Grid (`/api/v1/aggrid/prompt`) is not open to
-> customers yet. You can build against this package now; the endpoint and its price may change
-> before it opens. Join the list at [gridsay.com/ag-grid](https://gridsay.com/ag-grid).
+> **Early access.** The Gridsay endpoint for AG Grid (`/api/v1/aggrid/prompt`) answers requests
+> today, and they use your credits. It is not supported yet, and its behaviour and price may
+> change. Join the early-access list at [gridsay.com/ag-grid](https://gridsay.com/ag-grid).
 
 ```sh
 npm install @gridsay/ag-grid
@@ -35,8 +35,8 @@ const restored = await undo(); // false when there is nothing to undo
 ```
 
 `ask` rejects with a sentence for the end user ("Sign in to use the assistant.", "The connection
-was interrupted. Try again.", the server's own message for a limit or a refusal). Catch it and
-show `error.message`.
+was interrupted. Try again.", or the server's own message when it turns the question down: a limit
+reached, or a question it cannot apply to this grid). Catch it and show `error.message`.
 
 | Option | Meaning |
 |---|---|
@@ -45,13 +45,19 @@ show `error.message`.
 | `headers`, `publishableKey`, `getToken` | As in `@gridsay/mui-x-data-grid`. |
 | `additionalContext`, `privateMode`, `referenceId` | Sent in the request's `options`. |
 
+## Errors
+
+`ask` rejects with a `GridsayError`: show its `message` to your user, and read its `code` (such as
+`quota_exceeded` or `rate_limited`), `status`, `retryAfter` and `detail` to see why.
+
 ## How it behaves
 
 - **Every question reads the grid again**: its schema and its state, so manual changes and
   follow-ups are seen. The conversation id from each answer is sent with the next question.
 - **One question at a time.** `ask` and `undo` run in call order; each waits for earlier ones.
-- **A refusal changes nothing.** When the answer leaves every section as it is, `setState` is not
-  called, the grid is untouched and the sentence says why.
+- **An answer that changes nothing leaves the grid alone.** When the answer leaves every section
+  as it is, `setState` is not called, `undo` still puts back the answer before it, and the
+  sentence says why.
 - **A grid that rejects the answer** is put back as it was and `ask` rejects.
 - **`undo` puts back the sections the last answer changed**, leaving scroll, selection and
   anything else as they are now. It undoes one answer; it does not stack.
@@ -62,8 +68,9 @@ show `error.message`.
 
 ## Status
 
-0.1.0, early access: the package is complete and tested, and the endpoint it calls is not open to
-customers yet. The API may change before 1.0. ESM only.
+0.1.0, early access: the package is complete and tested; the endpoint it calls answers today but
+is not supported yet, and its behaviour and price may change. The package API may change before
+1.0. ESM only.
 
 Example: [`examples/ag-grid`](https://github.com/gridsay/gridsay/tree/main/examples/ag-grid).
 

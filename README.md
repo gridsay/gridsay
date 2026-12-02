@@ -12,8 +12,8 @@ table. See [gridsay.com](https://gridsay.com).
 |---|---|---|
 | [`@gridsay/mui-x-data-grid`](packages/mui-x-data-grid) | MUI X Data Grid Premium AI Assistant | Served |
 | [`@gridsay/tanstack-table`](packages/tanstack-table) | TanStack Table v9, with a React hook at `@gridsay/tanstack-table/react` | Served |
-| [`@gridsay/ag-grid`](packages/ag-grid) | AG Grid's AI Toolkit (Enterprise) | Early access: the endpoint is not open to customers yet |
-| [`@gridsay/core`](packages/core) | What the table packages share: request headers, answer checking, error sentences, wire types | Used by the packages above |
+| [`@gridsay/ag-grid`](packages/ag-grid) | AG Grid's AI Toolkit (Enterprise) | Early access: the endpoint answers today and uses your credits, but is not supported yet; its behaviour and price may change |
+| [`@gridsay/core`](packages/core) | What the table packages share: `GridsayError`, the error sentences, the wire types | Used by the packages above |
 
 All packages are at 0.1.0, ESM only, MIT licensed. Their APIs may change before 1.0.
 
@@ -26,7 +26,9 @@ All packages are at 0.1.0, ESM only, MIT licensed. Their APIs may change before 
 | [`examples/ag-grid`](examples/ag-grid) | AG Grid Enterprise with an ask panel, history and undo | Commercial: your own AG Grid licence, or AG Grid's watermark shows. Early access |
 
 Each example is a Next.js app. It needs a Gridsay **secret** key in `.env.local`
-(see its `.env.example`) and runs with `pnpm dev` from its directory.
+(see its `.env.example`) and runs with `pnpm dev` from its directory. Its server route refuses
+every request outside `pnpm dev` until you put your app's own sign-in check in its `authorize.ts`:
+read "Before you deploy" in the example's README.
 
 ## Working on this repository
 
@@ -45,6 +47,17 @@ pnpm check        # all of the above
 Packages are built with [tsdown](https://tsdown.dev). Versions and release notes come from
 [Changesets](https://github.com/changesets/changesets): run `pnpm changeset` with each change to a
 package. See [CONTRIBUTING.md](CONTRIBUTING.md) and, for security reports, [SECURITY.md](SECURITY.md).
+
+## Planned for 0.1.x
+
+Not in 0.1.0, and planned without a date:
+
+- The answer's `meta` (the questions left, when the quota resets), typed and returned.
+- A timeout, or an `AbortSignal`, for a question.
+- A way to start a new conversation (`reset()`) in the TanStack Table and AG Grid packages.
+- The React hook's `error`, which can outlive the question it describes.
+- One `undo` across the packages: today it is synchronous in `@gridsay/tanstack-table` and
+  returns a promise in `@gridsay/ag-grid`.
 
 Not affiliated with or endorsed by MUI or AG Grid. MUI and AG Grid are trademarks of their
 respective owners.

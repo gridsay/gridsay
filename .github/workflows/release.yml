@@ -1,6 +1,7 @@
 # Publishes the packages whose versions changed to npm, with provenance.
-# Not enabled yet: it runs only when the repository variable RELEASE_ENABLED is "true", which the
-# owner sets once the npm organisation and trusted publishing are configured. See CONTRIBUTING.md.
+# Not enabled yet: it runs only from main, and only when the repository variable RELEASE_ENABLED is
+# "true", which the owner sets once the npm organisation and trusted publishing are configured.
+# See CONTRIBUTING.md.
 name: Release
 
 on:
@@ -15,7 +16,8 @@ concurrency:
 
 jobs:
   publish:
-    if: vars.RELEASE_ENABLED == 'true'
+    # Only from main, and only once enabled.
+    if: github.ref == 'refs/heads/main' && vars.RELEASE_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: npm
     permissions:

@@ -24,6 +24,7 @@ import {
 import {
   columnFilteringFeature,
   columnGroupingFeature,
+  createColumnHelper,
   createFilteredRowModel,
   createSortedRowModel,
   rowSelectionFeature,
@@ -42,7 +43,20 @@ const features = tableFeatures({
   rowSelectionFeature,
 });
 
-function Orders({ columns, data }) {
+type Order = { customer: string; country: string; total: number; placedAt: Date };
+
+const columnHelper = createColumnHelper<typeof features, Order>();
+const columns = columnHelper.columns([
+  columnHelper.accessor('customer', { header: 'Customer' }),
+  columnHelper.accessor('country', { header: 'Country' }),
+  columnHelper.accessor('total', {
+    header: 'Total',
+    meta: { assistant: { description: 'Order total in euros' } },
+  }),
+  columnHelper.accessor('placedAt', { header: 'Placed' }),
+]);
+
+export function Orders({ data }: { data: Order[] }) {
   const table = useTable({
     features,
     columns,
@@ -53,6 +67,18 @@ function Orders({ columns, data }) {
     url: '/api/tanstack-table',
   });
   // ask('orders over 500 from Germany, newest first') resolves true, or false with `error` set.
+  return (
+    <>
+      <button type="button" disabled={pending} onClick={() => ask('orders from Germany')}>
+        Ask
+      </button>
+      <button type="button" disabled={pending || !canUndo} onClick={() => undo()}>
+        Undo
+      </button>
+      {error ? <p role="alert">{error}</p> : null}
+      {/* Render table.getRowModel().rows here, as you do today. */}
+    </>
+  );
 }
 ```
 
@@ -69,6 +95,12 @@ which resolves when the answer is on the table and rejects with a sentence for t
 and a read-only `canUndo` getter. Read `assistant.canUndo` when needed rather than destructuring
 it once. The options are `url`, `headers`, `publishableKey`, `getToken`, `additionalContext`,
 `privateMode` and `referenceId`, as in `@gridsay/mui-x-data-grid`.
+
+## Errors
+
+`ask` from `createTableAssistant` rejects with a `GridsayError`: show its `message` to your user,
+and read its `code` (such as `quota_exceeded` or `rate_limited`), `status`, `retryAfter` and
+`detail` to see why. The hook's `error` is that message.
 
 ## How it behaves
 
@@ -109,6 +141,9 @@ it once. The options are `url`, `headers`, `publishableKey`, `getToken`, `additi
 endpoint as the MUI X Data Grid. The API may change before 1.0. ESM only.
 
 Example: [`examples/tanstack-table`](https://github.com/gridsay/gridsay/tree/main/examples/tanstack-table).
+
+Not affiliated with or endorsed by MUI or AG Grid. MUI and AG Grid are trademarks of their
+respective owners.
 
 ## Licence
 
