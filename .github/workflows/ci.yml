@@ -22,11 +22,11 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      # The AG Grid example needs AG Grid Enterprise, which no CI job installs, type-checks, builds or runs.
+      - run: pnpm install --frozen-lockfile --filter=!@gridsay/example-ag-grid
       - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
-      # Typecheck and route tests above cover the AG example without loading Enterprise.
+      - run: pnpm typecheck --filter=!@gridsay/example-ag-grid
+      - run: pnpm test --filter=!@gridsay/example-ag-grid
       - run: pnpm build --filter=!@gridsay/example-ag-grid
       - run: pnpm check:package --filter=!@gridsay/example-ag-grid
       # @gridsay/cli supports Node.js 20: run its build there. Exit 3 is "not signed in".
@@ -49,7 +49,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --filter=!@gridsay/example-ag-grid
       - run: pnpm build --filter=@gridsay/ag-grid...
       - name: Typecheck Community GridApi and prove missing methods fail
         env:

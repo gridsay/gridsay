@@ -10,9 +10,9 @@ Where this stands: [gridsay.com/features#status](https://gridsay.com/features#st
 package's own README is [`packages/ag-grid`](../../packages/ag-grid).
 
 **You need your own AG Grid Enterprise licence.** This example installs AG Grid Enterprise from
-npm; none of it is in this repository. AG Grid lets you test Enterprise on your own machine
-without a key. Anything else, including hosting this app, needs your own AG Grid Enterprise
-licence key in `NEXT_PUBLIC_AG_GRID_LICENSE_KEY`. An app you publish must carry AG Grid's
+npm; none of it is in this repository. Without a licence key, AG Grid prints a notice in the
+console and may show a watermark. Hosting this app needs your own AG Grid Enterprise licence key
+in `NEXT_PUBLIC_AG_GRID_LICENSE_KEY`. An app you publish must carry AG Grid's
 copyright notice (EULA cl. 3.6).
 
 ## Before you deploy: add your sign-in check
@@ -24,6 +24,8 @@ deploy; the file shows the two-line shape. `app/api/ag-grid/route.test.ts` check
 request without the check never reaches Gridsay.
 
 ## Run it
+
+This example is for running on your own machine; CI leaves it out and never installs AG Grid Enterprise.
 
 1. From the repository root: `pnpm install`.
 2. In this directory, copy `.env.example` to `.env.local` and set `GRIDSAY_SECRET_KEY` to a

@@ -31,8 +31,13 @@ jobs:
           node-version: 24
           cache: pnpm
           registry-url: https://registry.npmjs.org
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      # The same checks as CI, without the AG Grid example: no CI job installs AG Grid Enterprise.
+      - run: pnpm install --frozen-lockfile --filter=!@gridsay/example-ag-grid
+      - run: pnpm lint
+      - run: pnpm typecheck --filter=!@gridsay/example-ag-grid
+      - run: pnpm test --filter=!@gridsay/example-ag-grid
+      - run: pnpm build --filter=!@gridsay/example-ag-grid
+      - run: pnpm check:package --filter=!@gridsay/example-ag-grid
       # npm trusted publishing (OIDC): no token. Publishes only versions not yet on npm, then tags them.
       - run: pnpm changeset publish
       - run: git push --follow-tags

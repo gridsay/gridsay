@@ -45,7 +45,8 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      # Leaves out the AG Grid example: no CI job installs AG Grid Enterprise.
+      - run: pnpm install --frozen-lockfile --filter=!@gridsay/example-ag-grid
       - name: Override both TanStack packages throughout the workspace
         env:
           TABLE_VERSION: ${{ matrix.version }}
@@ -61,7 +62,7 @@ jobs:
           };
           writeFileSync('package.json', JSON.stringify(manifest, null, 2));
           JS
-          pnpm install --no-frozen-lockfile
+          pnpm install --no-frozen-lockfile --filter=!@gridsay/example-ag-grid
           pnpm --filter @gridsay/tanstack-table list @tanstack/table-core @tanstack/react-table
       - name: Assert the installed TanStack versions match the matrix leg
         env:
@@ -110,7 +111,8 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/bun" bun@1.4.5
           echo "$RUNNER_TEMP/bun/node_modules/.bin" >> "$GITHUB_PATH"
-      - run: pnpm install --frozen-lockfile
+      # Leaves out the AG Grid example: no CI job installs AG Grid Enterprise.
+      - run: pnpm install --frozen-lockfile --filter=!@gridsay/example-ag-grid
       - run: pnpm build --filter=@gridsay/tanstack-table...
       - name: Pack and install in a fresh Vite React app
         env:
