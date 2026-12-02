@@ -1,0 +1,55 @@
+{
+  "name": "@gridsay/cli",
+  "version": "0.0.0",
+  "description": "Connect a project to Gridsay: sign in through your browser, create a secret key and set up the server route.",
+  "keywords": [
+    "gridsay",
+    "cli",
+    "ai",
+    "data-grid",
+    "table"
+  ],
+  "homepage": "https://gridsay.com/docs/quickstart",
+  "bugs": {
+    "url": "https://github.com/gridsay/gridsay/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gridsay/gridsay.git",
+    "directory": "packages/cli"
+  },
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "bin": {
+    "gridsay": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./output.schema.json": "./output.schema.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "output.schema.json"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "check:package": "publint --strict && attw --pack . --profile esm-only"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

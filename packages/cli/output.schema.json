@@ -1,0 +1,839 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "command": {
+          "type": "string",
+          "const": "login"
+        },
+        "status": {
+          "type": "string",
+          "const": "pending"
+        },
+        "userCode": {
+          "type": "string"
+        },
+        "verificationUri": {
+          "type": "string",
+          "format": "uri"
+        },
+        "verificationUriComplete": {
+          "type": "string",
+          "format": "uri"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        }
+      },
+      "required": [
+        "ok",
+        "command",
+        "status",
+        "userCode",
+        "verificationUri",
+        "verificationUriComplete",
+        "expiresAt"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "command": {
+          "type": "string",
+          "const": "login"
+        },
+        "status": {
+          "type": "string",
+          "const": "approved"
+        },
+        "organization": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "external": {
+          "type": "object",
+          "properties": {
+            "organizationName": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "userEmail": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "required": [
+            "organizationName",
+            "userEmail"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok",
+        "command",
+        "status",
+        "organization",
+        "expiresAt",
+        "external"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "command": {
+          "type": "string",
+          "const": "whoami"
+        },
+        "user": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "organization": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "keys:read",
+              "keys:create",
+              "setup:read"
+            ]
+          }
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "external": {
+          "type": "object",
+          "properties": {
+            "userName": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "userEmail": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "organizationName": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "required": [
+            "userName",
+            "userEmail",
+            "organizationName"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok",
+        "command",
+        "user",
+        "organization",
+        "scopes",
+        "expiresAt",
+        "external"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "command": {
+          "type": "string",
+          "const": "keys"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "secret",
+                  "publishable"
+                ]
+              },
+              "start": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 16
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "tier": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "fast",
+                      "standard",
+                      "max",
+                      "auto"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              "lastUsedAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "external": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "start",
+              "tier",
+              "createdAt",
+              "lastUsedAt",
+              "external"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "ok",
+        "command",
+        "keys"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "command": {
+          "type": "string",
+          "const": "init"
+        },
+        "dryRun": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "object",
+          "properties": {
+            "framework": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "supported": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "supported"
+              ],
+              "additionalProperties": false
+            },
+            "typescript": {
+              "type": "boolean"
+            },
+            "packageManager": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "npm",
+                    "pnpm",
+                    "yarn",
+                    "bun"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "table": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "mui-x",
+                    "tanstack-table",
+                    "ag-grid"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "framework",
+            "typescript",
+            "packageManager",
+            "table"
+          ],
+          "additionalProperties": false
+        },
+        "envFile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "envFileMadePrivate": {
+          "type": "boolean"
+        },
+        "gitignore": {
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "added": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "file",
+            "added"
+          ],
+          "additionalProperties": false
+        },
+        "variables": {
+          "type": "object",
+          "properties": {
+            "GRIDSAY_URL": {
+              "type": "string",
+              "enum": [
+                "write",
+                "keep",
+                "replace"
+              ]
+            },
+            "GRIDSAY_SECRET_KEY": {
+              "type": "string",
+              "enum": [
+                "write",
+                "keep",
+                "replace"
+              ]
+            }
+          },
+          "required": [
+            "GRIDSAY_URL",
+            "GRIDSAY_SECRET_KEY"
+          ],
+          "additionalProperties": false
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                "start": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 16
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "start"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gatewayUrl": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uri"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "create",
+                  "unchanged",
+                  "keep"
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "action"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "install": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "not_run",
+                "skipped"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        "nextSteps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "enum": [
+                  "install",
+                  "component",
+                  "authorize",
+                  "restart",
+                  "verify",
+                  "key",
+                  "env",
+                  "route"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              },
+              "language": {
+                "type": "string",
+                "enum": [
+                  "tsx",
+                  "jsx",
+                  "ts",
+                  "js",
+                  "sh",
+                  "dotenv"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "detail"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "ok",
+        "command",
+        "dryRun",
+        "changed",
+        "project",
+        "envFile",
+        "envFileMadePrivate",
+        "gitignore",
+        "variables",
+        "key",
+        "gatewayUrl",
+        "files",
+        "install",
+        "nextSteps",
+        "notes"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "command": {
+          "type": "string",
+          "const": "verify"
+        },
+        "status": {
+          "type": "string",
+          "const": "answered"
+        },
+        "firstAnswerAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        }
+      },
+      "required": [
+        "ok",
+        "command",
+        "status",
+        "firstAnswerAt"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": true
+        },
+        "command": {
+          "type": "string",
+          "const": "logout"
+        },
+        "status": {
+          "type": "string",
+          "const": "signed_out"
+        },
+        "token": {
+          "type": "string",
+          "enum": [
+            "environment",
+            "saved",
+            "none"
+          ]
+        },
+        "revoked": {
+          "type": "boolean"
+        },
+        "serverReached": {
+          "type": "boolean"
+        },
+        "savedSignIn": {
+          "type": "string",
+          "enum": [
+            "removed",
+            "kept",
+            "none"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "command",
+        "status",
+        "token",
+        "revoked",
+        "serverReached",
+        "savedSignIn"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "const": false
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "internal",
+            "usage",
+            "no_project",
+            "choice_required",
+            "confirmation_required",
+            "unsafe_path",
+            "not_signed_in",
+            "unauthorized",
+            "denied",
+            "expired",
+            "invalid_code",
+            "forbidden",
+            "env_not_ignored",
+            "git_unavailable",
+            "network",
+            "rate_limited",
+            "api_unavailable",
+            "invalid_response",
+            "timeout"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "retryAfter": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "external": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "latestRefusal": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_request",
+                        "invalid_api_key",
+                        "origin_not_allowed",
+                        "unauthorized",
+                        "unauthenticated_user",
+                        "forbidden",
+                        "not_found",
+                        "rate_limited",
+                        "quota_exceeded",
+                        "billing_limit_exceeded",
+                        "query_not_understood",
+                        "context_too_large",
+                        "upstream_unavailable",
+                        "internal_error",
+                        "version_conflict",
+                        "action_refused"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "detail": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "code",
+                    "createdAt",
+                    "detail"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "from"
+          ],
+          "additionalProperties": false
+        },
+        "pending": {
+          "type": "object",
+          "properties": {
+            "userCode": {
+              "type": "string"
+            },
+            "verificationUriComplete": {
+              "type": "string",
+              "format": "uri"
+            },
+            "expiresAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          },
+          "required": [
+            "userCode",
+            "verificationUriComplete",
+            "expiresAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok",
+        "command",
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

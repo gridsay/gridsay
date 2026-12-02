@@ -28,6 +28,8 @@ export async function POST(request: Request) {
         ...(origin ? { origin } : {}),
       },
       body: await request.text(),
+      // Never send the key on to wherever a redirect points.
+      redirect: 'error',
     });
   } catch {
     console.error('[Gridsay] Could not reach the gateway. Check GRIDSAY_URL and your network.');
