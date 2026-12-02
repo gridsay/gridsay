@@ -9,7 +9,7 @@ import {
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
-import { type Failure, Grid, type Switches } from './boundary';
+import { type Failure, Grid, type Member, type Switches } from './boundary';
 import { type GridApi, gridWarning } from './grid';
 import { finish, oneAtATime, type PromptResolver } from './queue';
 import { readSnapshot } from './snapshot';
@@ -49,10 +49,11 @@ export type PromptResolverOptions = {
 export function createPromptResolver(options: PromptResolverOptions): PromptResolver {
   const { url, apiRef } = options;
   const promptOptions = promptOptionsOf(options);
-  // One warning per resolver. It belongs to the first question that met a failure of the grid,
-  // and is printed, with what was thrown, once that question has settled, whatever it ended in.
+  // Each part of the grid that fails is reported once per resolver, when the question that met it
+  // has settled, whatever it ended in: the first question to meet a failure prints the full
+  // warning, later questions one short line per part not reported yet. Bounded by `MEMBERS`.
   let holder: Failure[] | undefined;
-  let warned = false;
+  const reported = new Set<Member>();
 
   async function send(
     query: string,
@@ -62,9 +63,20 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
   ) {
     const failures: Failure[] = [];
     const flush = () => {
-      if (holder !== failures || warned) return;
-      warned = true;
-      console.warn(gridWarning(failures.map((f) => f.member)), ...failures.map((f) => f.error));
+      const fresh = failures.filter((f) => !reported.has(f.member));
+      if (holder === failures && fresh.length > 0) {
+        console.warn(gridWarning(fresh.map((f) => f.member)), ...fresh.map((f) => f.error));
+      } else {
+        for (const { member, error } of fresh) {
+          if (reported.has(member)) continue;
+          console.warn(
+            `@gridsay/mui-x-data-grid: ${member} could not be read or changed; skipped.`,
+            error,
+          );
+          reported.add(member);
+        }
+      }
+      for (const { member } of fresh) reported.add(member);
     };
     const grid = api
       ? new Grid(

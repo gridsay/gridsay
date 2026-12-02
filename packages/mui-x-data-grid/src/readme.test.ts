@@ -147,6 +147,9 @@ describe('what the README must say', () => {
       "the browser adds your cookies only when `url` is on the page's own origin",
     );
     expect(text).not.toMatch(/may go unnoticed|is not held up/);
+    expect(text).toContain(
+      'A part already reported is never reported again, so the output is bounded by the number of parts the helper touches',
+    );
     expect(text).not.toMatch(/refuses (before sending|with `unexpected_error`)/);
     expect(text).not.toContain('treats every feature as switched on');
   });

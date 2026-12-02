@@ -10,7 +10,8 @@ import { createPromptResolver, GridsayError, UNEXPECTED_ERROR_CODE } from './ind
 const BOUND = 20_000;
 
 type Mode = 'missing' | 'throws' | 'throws later';
-type Fault = { member: Member; mode: Mode };
+/** `questions`: the questions (1-based) it applies to; left out, every question. */
+type Fault = { member: Member; mode: Mode; questions?: number[] };
 type Effect = 'pivotExit' | 'regroupSort' | 'select' | 'keepAggregation';
 /** `pivot`: pivot mode on, a chart, grouping; `dataSource`: rows still loading. */
 type Kind = 'pivot' | 'dataSource';
@@ -39,7 +40,12 @@ const FUNCTIONS = new Set<Member>([
  * A grid behind a proxy: each listed member can be missing, throw on every use, or throw from its
  * second use on. Every member the helper touches is recorded, and any that is not listed.
  */
-function testGrid(kind: Kind, fault?: Fault) {
+function testGrid(kind: Kind, ...faults: Fault[]) {
+  // The set-up below resets once before question 1.
+  let question = -1;
+  const active = (member: string) =>
+    faults.find((f) => f.member === member && (!f.questions || f.questions.includes(question)));
+  const fault = faults[0];
   const injected = new Error(`injected: ${fault?.member}`);
   const touched = new Set<string>();
   const unknown = new Set<string>();
@@ -62,6 +68,7 @@ function testGrid(kind: Kind, fault?: Fault) {
     rows: { loading: false },
   };
   const reset = () => {
+    question += 1;
     state.pivoting.active = kind === 'pivot';
     state.chartsIntegration.activeChartId = kind === 'pivot' ? 'chart' : '';
     state.rows.loading = kind === 'dataSource';
@@ -117,12 +124,10 @@ function testGrid(kind: Kind, fault?: Fault) {
   const failsNow = (member: string) => {
     const count = (uses.get(member) ?? 0) + 1;
     uses.set(member, count);
-    return (
-      fault?.member === member &&
-      (fault.mode === 'throws' || (fault.mode === 'throws later' && count >= 2))
-    );
+    const now = active(member);
+    return now?.mode === 'throws' || (now?.mode === 'throws later' && count >= 2);
   };
-  const missing = (member: string) => fault?.member === member && fault.mode === 'missing';
+  const missing = (member: string) => active(member)?.mode === 'missing';
   const known = (member: string): member is Member =>
     (MEMBERS as readonly string[]).includes(member);
 
@@ -203,16 +208,17 @@ const ANSWERS: Record<Kind, PromptData> = {
 
 type Outcome = { answer?: PromptData; error?: unknown };
 
-/** Two questions, each given the bound to settle; the effects are the last question's. */
-async function run(kind: Kind, fault?: Fault) {
-  const grid = testGrid(kind, fault);
+/** Two questions (or `count`), each given the bound to settle; the effects are the last one's. */
+async function run(kind: Kind, faults: Fault[] = [], count = 2) {
+  const grid = testGrid(kind, ...faults);
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
     Response.json({ ok: true, data: ANSWERS[kind] }, { status: 201 }),
   );
   const onPrompt = createPromptResolver({ url: '/r', apiRef: { current: grid.api } });
   const outcomes: (Outcome | undefined)[] = [];
-  for (const question of ['one', 'two']) {
+  for (let index = 0; index < count; index += 1) {
+    const question = `question ${index + 1}`;
     grid.reset();
     let outcome: Outcome | undefined;
     void onPrompt(question, '[]').then(
@@ -305,7 +311,7 @@ describe('every member of the grid, failing', () => {
     vi.restoreAllMocks();
     if (!control.grid.touched.has(member)) return;
 
-    const { grid, warnings, outcomes, done } = await run(kind, { member, mode });
+    const { grid, warnings, outcomes, done } = await run(kind, [{ member, mode }]);
     expect([...grid.unknown]).toEqual([]);
     // Every question settles within the bound.
     expect(outcomes.every(Boolean)).toBe(true);
@@ -333,6 +339,43 @@ describe('every member of the grid, failing', () => {
     if (mode !== 'missing') expect(thrown).toContain(grid.injected);
     for (const effect of DEPENDENTS[member] ?? []) expect(done[effect], effect).toBe(false);
   });
+});
+
+/** Fails on question 1 only, so the full warning is taken before the member under test fails. */
+const OPENER: Member = 'state.rowGrouping.model';
+
+describe('each part of the grid is reported once per resolver', () => {
+  const later = (['pivot', 'dataSource'] as const).flatMap((kind) =>
+    MEMBERS.filter((member) => member !== 'getAllColumns' && member !== OPENER).map(
+      (member) => [kind, member] as const,
+    ),
+  );
+
+  test.each(later)(
+    '%s grid: %s failing on a later question prints one short line, then nothing',
+    async (kind, member) => {
+      const control = await run(kind);
+      vi.restoreAllMocks();
+      if (!control.grid.touched.has(member)) return;
+
+      const { grid, warnings, outcomes } = await run(
+        kind,
+        [
+          { member: OPENER, mode: 'throws', questions: [1] },
+          { member, mode: 'throws', questions: [2, 3] },
+        ],
+        3,
+      );
+      expect(outcomes.every((outcome) => outcome?.answer)).toBe(true);
+      // Question 1: the full warning. Question 2: one short line with its error. Question 3: nothing.
+      expect(warnings).toHaveLength(2);
+      expect(String(warnings[0]?.[0])).toContain(`(${OPENER})`);
+      expect(warnings[1]).toEqual([
+        `@gridsay/mui-x-data-grid: ${member} could not be read or changed; skipped.`,
+        grid.injected,
+      ]);
+    },
+  );
 });
 
 describe('the sources', () => {

@@ -695,12 +695,18 @@ describe('the one warning', () => {
     apiRef.current = second.api;
     await onPrompt('two', '[]');
     await ticks();
-    expect(warn).not.toHaveBeenCalled();
+    // The second question's own part: one short line, carrying its error.
+    expect(warn.mock.calls).toEqual([
+      [
+        '@gridsay/mui-x-data-grid: state.sorting.sortModel could not be read or changed; skipped.',
+        sortingError,
+      ],
+    ]);
     release();
     await asked;
     await ticks();
-    expect(warn).toHaveBeenCalledTimes(1);
-    const [message, ...thrown] = warn.mock.calls[0] ?? [];
+    expect(warn).toHaveBeenCalledTimes(2);
+    const [message, ...thrown] = warn.mock.calls[1] ?? [];
     expect(String(message)).toContain('(state.chartsIntegration.activeChartId)');
     expect(thrown).toEqual([chartError]);
     expect(thrown).not.toContain(sortingError);

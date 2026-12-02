@@ -149,10 +149,13 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   page whose loading it could not see end. Every wait on the grid has a bound and always ends. The
   grid's current view is sent whole or not at all, so the server keeps the conversation's last
   answer rather than being told a part is empty.
-- **The console warning.** There is one per resolver. It belongs to the first question that met a
-  failure and is printed once that question has settled, however it ended, naming every part that
-  question could not read or change, followed by each error it caught, so you see your own stack.
-  Failures met by other questions are not printed again.
+- **The console warning.** Each part of the grid that fails is reported once per resolver, when
+  the question that met it has settled, however it ended. The first question to meet a failure
+  prints the full warning, naming every part it could not read or change, followed by each error
+  it caught, so you see your own stack. A part that first fails on a later question prints one
+  short line (the package, the part, "skipped", and the error). A part already reported is never
+  reported again, so the output is bounded by the number of parts the helper touches, however
+  many questions are asked.
 - **What refuses a question.** A question is refused, with `unexpected_error` and the original in
   `cause`, only when its columns cannot be read: `getAllColumns` throws, or one of your own column
   functions (`getOptionValue`, `getOptionLabel`) throws while the helper reads a column. A change
