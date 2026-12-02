@@ -10,6 +10,7 @@ import {
   type PromptData,
   SIGN_IN,
   SIGN_IN_CODE,
+  UNEXPECTED_ERROR_CODE,
 } from './index';
 import { promptOptionsOf, readResponse, requestHeaders } from './internal';
 
@@ -49,6 +50,21 @@ describe('requestHeaders', () => {
     await expect(requestHeaders({ getToken })).rejects.toBeInstanceOf(GridsayError);
     await expect(requestHeaders({ getToken })).rejects.toMatchObject({ code: SIGN_IN_CODE });
   });
+});
+
+test('a headers function that throws rejects with a GridsayError, never its own text', async () => {
+  const thrown = new Error('session store unavailable');
+  for (const headers of [
+    () => {
+      throw thrown;
+    },
+    () => Promise.reject(thrown),
+  ]) {
+    const error = await requestHeaders({ headers }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({ message: INVALID_ANSWER, code: 'unexpected_error' });
+    expect((error as GridsayError).cause).toBe(thrown);
+  }
 });
 
 test('promptOptionsOf sends only the options that are set', () => {
@@ -177,8 +193,20 @@ describe('local codes', () => {
   ];
 
   test("are lower snake case, distinct from the messages, and not the gateway's", () => {
-    const codes = [SIGN_IN_CODE, CONNECTION_FAILED_CODE, NOT_JSON_CODE, INVALID_ANSWER_CODE];
-    expect(codes).toEqual(['sign_in', 'connection_failed', 'not_json', 'invalid_answer']);
+    const codes = [
+      SIGN_IN_CODE,
+      CONNECTION_FAILED_CODE,
+      NOT_JSON_CODE,
+      INVALID_ANSWER_CODE,
+      UNEXPECTED_ERROR_CODE,
+    ];
+    expect(codes).toEqual([
+      'sign_in',
+      'connection_failed',
+      'not_json',
+      'invalid_answer',
+      'unexpected_error',
+    ]);
     for (const code of codes) expect(GATEWAY).not.toContain(code);
   });
 });

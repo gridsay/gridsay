@@ -20,6 +20,7 @@ export {
   NOT_JSON_CODE,
   SIGN_IN,
   SIGN_IN_CODE,
+  UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 export type { PromptResolver } from './queue';
 

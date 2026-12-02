@@ -7,6 +7,7 @@ import {
   type PromptData,
   type PromptRequest,
   type RequestOptions,
+  UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
 import { type ColumnInfo, readColumns, readContext, readFeatures, readSnapshot } from './describe';
@@ -31,6 +32,7 @@ export {
   NOT_JSON_CODE,
   SIGN_IN,
   SIGN_IN_CODE,
+  UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 export { type AssistantFilterValue, assistantFilter, type ColumnType } from './filter';
 export { assistantGroupedRowModel } from './group';
@@ -42,11 +44,6 @@ export const RESET = 'The conversation was reset before this answer arrived.';
 export const RESET_CODE = 'reset';
 /** `ask` rejects with this, code `CANNOT_APPLY_CODE`, when the table cannot take the answer. */
 export const CANNOT_APPLY = 'This answer could not be applied to the table.';
-/**
- * The code of a failure in the page rather than in the answer: a `headers` function or the table
- * threw. The message is `INVALID_ANSWER`; `cause` holds what was thrown.
- */
-export const UNEXPECTED_ERROR_CODE = 'unexpected_error';
 
 export type TableAssistantOptions = RequestOptions & {
   /** Where the prompt is posted: your own proxy route, or the Gridsay gateway. */

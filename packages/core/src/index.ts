@@ -10,4 +10,5 @@ export {
   INVALID_ANSWER_CODE,
   NOT_JSON,
   NOT_JSON_CODE,
+  UNEXPECTED_ERROR_CODE,
 } from './response';

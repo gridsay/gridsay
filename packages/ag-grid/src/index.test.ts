@@ -19,6 +19,7 @@ import {
   SIGN_IN,
   SIGN_IN_CODE,
   type StructuredSchemaParams,
+  UNEXPECTED_ERROR_CODE,
 } from './index';
 
 const SCHEMA = { type: 'object', properties: { sort: { type: 'object' } } };
@@ -719,6 +720,7 @@ test('local failures carry codes of their own, apart from their messages', () =>
     NO_SCHEMA_CODE,
     NO_STATE_CODE,
     CANNOT_APPLY_CODE,
+    UNEXPECTED_ERROR_CODE,
   ]).toEqual([
     'sign_in',
     'connection_failed',
@@ -727,5 +729,23 @@ test('local failures carry codes of their own, apart from their messages', () =>
     'no_schema',
     'no_state',
     'cannot_apply',
+    'unexpected_error',
   ]);
+});
+
+test('a headers function that throws rejects with a GridsayError, never its own text', async () => {
+  const fetch = mockFetch();
+  const thrown = new Error('session store unavailable');
+  const { ask, grid } = setup({
+    headers: () => {
+      throw thrown;
+    },
+  });
+  const error = await ask('q').catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(GridsayError);
+  expect(error).toMatchObject({ message: INVALID_ANSWER, code: 'unexpected_error' });
+  expect((error as GridsayError).cause).toBe(thrown);
+  expect(sent).toHaveLength(0);
+  expect(grid.sets).toHaveLength(0);
+  fetch.mockRestore();
 });

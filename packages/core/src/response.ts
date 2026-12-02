@@ -9,6 +9,11 @@ export const NOT_JSON_CODE = 'not_json';
 export const INVALID_ANSWER_CODE = 'invalid_answer';
 /** Shared by the helpers that apply an answer themselves; each has its own message for it. */
 export const CANNOT_APPLY_CODE = 'cannot_apply';
+/**
+ * Something in the page threw rather than the answer failing: your `headers` function, or (TanStack
+ * Table) the table's own setup. The message is `INVALID_ANSWER`; `cause` holds what was thrown.
+ */
+export const UNEXPECTED_ERROR_CODE = 'unexpected_error';
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
