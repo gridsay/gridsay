@@ -9,7 +9,10 @@ export type GridsayErrorDetails = {
 /** What the helpers reject with. `message` is a sentence for the end user; the rest is for you. */
 export class GridsayError extends Error {
   override readonly name = 'GridsayError';
-  /** The gateway's error code, such as `rate_limited` or `quota_exceeded`, when it sent one. */
+  /**
+   * The gateway's code, such as `rate_limited`, or one of the helper's own, such as `sign_in`
+   * (exported as `SIGN_IN_CODE`). Compare codes, never messages: the messages may change.
+   */
   readonly code?: string;
   /** The HTTP status, when a response arrived. */
   readonly status?: number;

@@ -3,12 +3,17 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fakeGrid } from './fake-grid';
 import {
   CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
   createPromptResolver,
   GridsayError,
   INVALID_ANSWER,
+  INVALID_ANSWER_CODE,
   NOT_JSON,
+  NOT_JSON_CODE,
   type PromptResolverOptions,
   SIGN_IN,
+  SIGN_IN_CODE,
+  UNEXPECTED_ERROR_CODE,
 } from './index';
 
 const answer = (patch: Partial<PromptData> = {}): PromptData => ({
@@ -122,7 +127,10 @@ describe('request', () => {
         throw new Error('expired');
       },
     });
-    await expect(throwing('q', '[]')).rejects.toThrow(SIGN_IN);
+    await expect(throwing('q', '[]')).rejects.toMatchObject({
+      message: SIGN_IN,
+      code: SIGN_IN_CODE,
+    });
     expect(sent).toHaveLength(0);
     fetch.mockRestore();
   });
@@ -149,14 +157,20 @@ describe('response', () => {
   ])('rejects %s with a readable message', async (_name, body) => {
     const fetch = mockFetch();
     reply = () => json(body);
-    await expect(resolver()('q', '[]')).rejects.toThrow(INVALID_ANSWER);
+    await expect(resolver()('q', '[]')).rejects.toMatchObject({
+      message: INVALID_ANSWER,
+      code: INVALID_ANSWER_CODE,
+    });
     fetch.mockRestore();
   });
 
   test('rejects a body that is not JSON', async () => {
     const fetch = mockFetch();
     reply = () => new Response('<!doctype html>Bad gateway', { status: 502 });
-    await expect(resolver()('q', '[]')).rejects.toThrow(NOT_JSON);
+    await expect(resolver()('q', '[]')).rejects.toMatchObject({
+      message: NOT_JSON,
+      code: NOT_JSON_CODE,
+    });
     fetch.mockRestore();
   });
 
@@ -182,7 +196,10 @@ describe('response', () => {
     const failing = stubFetch(async () => {
       throw new TypeError('Failed to fetch');
     });
-    await expect(resolver()('q', '[]')).rejects.toThrow(CONNECTION_FAILED);
+    await expect(resolver()('q', '[]')).rejects.toMatchObject({
+      message: CONNECTION_FAILED,
+      code: CONNECTION_FAILED_CODE,
+    });
     failing.mockRestore();
 
     const fetch = mockFetch();
@@ -381,4 +398,32 @@ describe('adapting answers', () => {
     expect(api.state.aggregation.model).toEqual({ rating: 'avg' });
     fetch.mockRestore();
   });
+});
+
+test('local failures carry codes of their own, apart from their messages', () => {
+  expect([
+    SIGN_IN_CODE,
+    CONNECTION_FAILED_CODE,
+    NOT_JSON_CODE,
+    INVALID_ANSWER_CODE,
+    UNEXPECTED_ERROR_CODE,
+  ]).toEqual(['sign_in', 'connection_failed', 'not_json', 'invalid_answer', 'unexpected_error']);
+});
+
+test('a headers function that throws rejects with a GridsayError, never its own text', async () => {
+  const fetch = mockFetch();
+  const thrown = new Error('session store unavailable');
+  const onPrompt = resolver({
+    headers: () => {
+      throw thrown;
+    },
+  });
+  const error = await onPrompt('q', '[]').catch((caught: unknown) => caught);
+  // The grid shows the rejection's message to the user as it is.
+  expect(error).toBeInstanceOf(GridsayError);
+  expect(error).toMatchObject({ message: INVALID_ANSWER, code: 'unexpected_error' });
+  expect((error as GridsayError).message).not.toContain('session store');
+  expect((error as GridsayError).cause).toBe(thrown);
+  expect(sent).toHaveLength(0);
+  fetch.mockRestore();
 });

@@ -3,14 +3,23 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   type AgGridApi,
   type AgGridAssistantOptions,
+  CANNOT_APPLY_CODE,
   CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
   createAgGridAssistant,
   GridsayError,
   INVALID_ANSWER,
+  INVALID_ANSWER_CODE,
   NO_SCHEMA,
+  NO_SCHEMA_CODE,
+  NO_STATE,
+  NO_STATE_CODE,
   NOT_JSON,
+  NOT_JSON_CODE,
   SIGN_IN,
+  SIGN_IN_CODE,
   type StructuredSchemaParams,
+  UNEXPECTED_ERROR_CODE,
 } from './index';
 
 const SCHEMA = { type: 'object', properties: { sort: { type: 'object' } } };
@@ -338,7 +347,7 @@ describe('authentication', () => {
   ])('asks to sign in, sending nothing, when getToken %s', async (_, getToken) => {
     const fetch = mockFetch();
     const { ask } = setup({ getToken });
-    await expect(ask('q')).rejects.toThrow(SIGN_IN);
+    await expect(ask('q')).rejects.toMatchObject({ message: SIGN_IN, code: SIGN_IN_CODE });
     expect(sent).toHaveLength(0);
     fetch.mockRestore();
   });
@@ -399,8 +408,12 @@ describe('module diagnostics', () => {
           ? { getStructuredSchema: () => undefined }
           : { getState: () => undefined }),
       };
-      await expect(createAgGridAssistant(api, { url: '/api/ag-grid' }).ask('q')).rejects.toThrow(
-        missing === 'schema' ? 'schema' : 'state',
+      await expect(
+        createAgGridAssistant(api, { url: '/api/ag-grid' }).ask('q'),
+      ).rejects.toMatchObject(
+        missing === 'schema'
+          ? { message: NO_SCHEMA, code: NO_SCHEMA_CODE }
+          : { message: NO_STATE, code: NO_STATE_CODE },
       );
       try {
         await createAgGridAssistant(api, { url: '/api/ag-grid' }).ask('q');
@@ -438,7 +451,10 @@ describe('errors', () => {
       throw new TypeError('Failed to fetch');
     });
     const { ask, grid } = setup();
-    await expect(ask('q')).rejects.toThrow(CONNECTION_FAILED);
+    await expect(ask('q')).rejects.toMatchObject({
+      message: CONNECTION_FAILED,
+      code: CONNECTION_FAILED_CODE,
+    });
     expect(grid.sets).toHaveLength(0);
     fetch.mockRestore();
   });
@@ -446,7 +462,10 @@ describe('errors', () => {
   test('a body that is not JSON', async () => {
     const fetch = mockFetch();
     reply = () => new Response('<html>', { status: 502 });
-    await expect(setup().ask('q')).rejects.toThrow(NOT_JSON);
+    await expect(setup().ask('q')).rejects.toMatchObject({
+      message: NOT_JSON,
+      code: NOT_JSON_CODE,
+    });
     fetch.mockRestore();
   });
 
@@ -471,7 +490,10 @@ describe('errors', () => {
     const fetch = mockFetch();
     reply = () => json(body);
     const { ask, grid } = setup();
-    await expect(ask('q')).rejects.toThrow(INVALID_ANSWER);
+    await expect(ask('q')).rejects.toMatchObject({
+      message: INVALID_ANSWER,
+      code: INVALID_ANSWER_CODE,
+    });
     expect(grid.sets).toHaveLength(0);
     fetch.mockRestore();
   });
@@ -489,7 +511,10 @@ describe('errors', () => {
     const fetch = mockFetch();
     const { ask, undo, grid } = setup();
     grid.failSetState = true;
-    await expect(ask('q')).rejects.toThrow(INVALID_ANSWER);
+    await expect(ask('q')).rejects.toMatchObject({
+      message: INVALID_ANSWER,
+      code: CANNOT_APPLY_CODE,
+    });
     expect(grid.sets).toHaveLength(2);
     expect(grid.sets[1]).toEqual({
       state: {
@@ -684,4 +709,43 @@ describe('undo', () => {
     expect(grid.state.sort).toEqual({ sortModel: [] });
     fetch.mockRestore();
   });
+});
+
+test('local failures carry codes of their own, apart from their messages', () => {
+  expect([
+    SIGN_IN_CODE,
+    CONNECTION_FAILED_CODE,
+    NOT_JSON_CODE,
+    INVALID_ANSWER_CODE,
+    NO_SCHEMA_CODE,
+    NO_STATE_CODE,
+    CANNOT_APPLY_CODE,
+    UNEXPECTED_ERROR_CODE,
+  ]).toEqual([
+    'sign_in',
+    'connection_failed',
+    'not_json',
+    'invalid_answer',
+    'no_schema',
+    'no_state',
+    'cannot_apply',
+    'unexpected_error',
+  ]);
+});
+
+test('a headers function that throws rejects with a GridsayError, never its own text', async () => {
+  const fetch = mockFetch();
+  const thrown = new Error('session store unavailable');
+  const { ask, grid } = setup({
+    headers: () => {
+      throw thrown;
+    },
+  });
+  const error = await ask('q').catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(GridsayError);
+  expect(error).toMatchObject({ message: INVALID_ANSWER, code: 'unexpected_error' });
+  expect((error as GridsayError).cause).toBe(thrown);
+  expect(sent).toHaveLength(0);
+  expect(grid.sets).toHaveLength(0);
+  fetch.mockRestore();
 });

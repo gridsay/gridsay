@@ -1,20 +1,29 @@
 import {
   type AgGridPromptData,
   type AgGridPromptRequest,
+  CANNOT_APPLY_CODE,
   CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
   GridsayError,
   INVALID_ANSWER,
+  INVALID_ANSWER_CODE,
   type RequestOptions,
 } from '@gridsay/core';
 import { isRecord, promptOptionsOf, readEnvelope, requestHeaders } from '@gridsay/core/internal';
 import type { AgGridApi, AgGridColumn, StructuredSchemaParams } from './types';
 
 export {
+  CANNOT_APPLY_CODE,
   CONNECTION_FAILED,
+  CONNECTION_FAILED_CODE,
   GridsayError,
   INVALID_ANSWER,
+  INVALID_ANSWER_CODE,
   NOT_JSON,
+  NOT_JSON_CODE,
   SIGN_IN,
+  SIGN_IN_CODE,
+  UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 export type {
   AgGridApi,
@@ -26,6 +35,8 @@ export const NO_SCHEMA =
   "The assistant can't read this grid's schema. Register AiToolkitModule and GridStateModule.";
 export const NO_STATE =
   "The assistant can't read this grid's state. Register AiToolkitModule and GridStateModule.";
+export const NO_SCHEMA_CODE = 'no_schema';
+export const NO_STATE_CODE = 'no_state';
 
 export type AgGridAssistantOptions = RequestOptions & {
   /** Where the prompt is posted: your own proxy route, or the Gridsay gateway. */
@@ -136,8 +147,8 @@ export function createAgGridAssistant(
   async function send(query: string): Promise<string> {
     const schema = api.getStructuredSchema(options.schema);
     const state = api.getState();
-    if (!isRecord(schema)) throw new GridsayError(NO_SCHEMA);
-    if (!isRecord(state)) throw new GridsayError(NO_STATE);
+    if (!isRecord(schema)) throw new GridsayError(NO_SCHEMA, { code: NO_SCHEMA_CODE });
+    if (!isRecord(state)) throw new GridsayError(NO_STATE, { code: NO_STATE_CODE });
     const pivoting = inPivotMode(state);
     if (!pivoting) outsidePivot = pivotSections(schema);
     const body: AgGridPromptRequest = {
@@ -155,10 +166,15 @@ export function createAgGridAssistant(
     try {
       response = await fetch(options.url, init);
     } catch (cause) {
-      throw new GridsayError(CONNECTION_FAILED, { cause });
+      throw new GridsayError(CONNECTION_FAILED, { code: CONNECTION_FAILED_CODE, cause });
     }
     const { data } = await readEnvelope(response);
-    if (!isAnswer(data)) throw new GridsayError(INVALID_ANSWER, { status: response.status });
+    if (!isAnswer(data)) {
+      throw new GridsayError(INVALID_ANSWER, {
+        code: INVALID_ANSWER_CODE,
+        status: response.status,
+      });
+    }
 
     const { gridState, propertiesToIgnore: ignore } = data;
     conversationId = data.conversationId;
@@ -170,7 +186,8 @@ export function createAgGridAssistant(
       try {
         apply(before, ignore);
       } catch {}
-      throw new GridsayError(INVALID_ANSWER, { cause });
+      // The grid refused the answer: the message stays this helper's, the code says what happened.
+      throw new GridsayError(INVALID_ANSWER, { code: CANNOT_APPLY_CODE, cause });
     }
     last = { before, ignore };
     return data.explanation;

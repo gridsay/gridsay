@@ -14,7 +14,15 @@ import {
 import { createElement, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { assistantColumn, type TableAssistantState, useTableAssistant } from './react';
+import {
+  assistantColumn,
+  GridsayError,
+  INVALID_ANSWER,
+  type TableAssistantOptions,
+  type TableAssistantState,
+  UNEXPECTED_ERROR_CODE,
+  useTableAssistant,
+} from './react';
 
 type Row = { id: string; name: string; price: number };
 const DATA: Row[] = [
@@ -47,6 +55,7 @@ const answer = (patch: Partial<PromptData> = {}): PromptData => ({
 });
 
 let current: { assistant: TableAssistantState; ids: string[] } | undefined;
+let extra: Partial<TableAssistantOptions> = {};
 
 /** A table that holds its sorting in React state, as shadcn/ui's data table does. */
 function Products() {
@@ -60,7 +69,7 @@ function Products() {
     state: { sorting },
     onSortingChange: setSorting,
   });
-  const assistant = useTableAssistant(table, { url: '/api/prompt' });
+  const assistant = useTableAssistant(table, { url: '/api/prompt', ...extra });
   current = { assistant, ids: table.getRowModel().rows.map((row) => row.id) };
   return null;
 }
@@ -78,6 +87,7 @@ afterAll(async () => {
 afterEach(async () => {
   root?.unmount();
   current = undefined;
+  extra = {};
   // Let React finish the work the unmount scheduled while the DOM globals still exist.
   await new Promise((resolve) => setTimeout(resolve, 20));
 });
@@ -218,6 +228,128 @@ test('canUndo follows applied answers, survives refusals, and clears after undo'
     expect(view().assistant.undo()).toBe(true);
     await until(() => !view().assistant.canUndo);
     expect(view().assistant.undo()).toBe(false);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test('gives the whole error beside the sentence, and clears both on the next question', async () => {
+  const fetchSpy = reply(
+    Response.json(
+      { ok: false, message: 'Too many questions.', code: 'rate_limited', retryAfter: 30 },
+      { status: 429 },
+    ),
+    ok(answer()),
+  );
+  const view = await render();
+  try {
+    expect(view().assistant.failure).toBeNull();
+    expect(await view().assistant.ask('red ones')).toBe(false);
+    await until(() => view().assistant.failure !== null);
+    const { failure, error } = view().assistant;
+    expect(failure).toBeInstanceOf(GridsayError);
+    expect(failure).toMatchObject({
+      message: 'Too many questions.',
+      code: 'rate_limited',
+      status: 429,
+      retryAfter: 30,
+    });
+    expect(error).toBe('Too many questions.');
+    expect(await view().assistant.ask('all')).toBe(true);
+    await until(() => view().assistant.failure === null);
+    expect(view().assistant.error).toBeNull();
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test('reset starts a new conversation, clears the error and undo, and keeps the view', async () => {
+  const bodies: { conversationId?: string }[] = [];
+  const answers = [
+    ok(answer({ conversationId: 'c4', sorting: [{ column: 'price', direction: 'desc' }] })),
+    Response.json({ ok: false, message: 'There is no colour column.' }, { status: 422 }),
+    ok(answer()),
+  ];
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return answers[bodies.length - 1] ?? Response.error();
+  });
+  const view = await render();
+  try {
+    expect(await view().assistant.ask('most expensive first')).toBe(true);
+    await until(() => view().ids.join() === 'b,c,a');
+    expect(await view().assistant.ask('red ones')).toBe(false);
+    await until(() => view().assistant.error !== null && view().assistant.canUndo);
+
+    view().assistant.reset();
+    await until(() => !view().assistant.canUndo);
+    expect(view().assistant.error).toBeNull();
+    expect(view().assistant.failure).toBeNull();
+    expect(view().assistant.undo()).toBe(false);
+    expect(view().ids).toEqual(['b', 'c', 'a']);
+
+    expect(await view().assistant.ask('all')).toBe(true);
+    expect(bodies.map((body) => body.conversationId)).toEqual([undefined, 'c4', undefined]);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test('a question in flight when reset is called resolves false, with no error, and changes nothing', async () => {
+  let send = () => {};
+  const seen = new Promise<void>((resolve) => {
+    send = resolve;
+  });
+  const fetchSpy = reply(
+    seen.then(() => ok(answer({ sorting: [{ column: 'price', direction: 'desc' }] }))),
+  );
+  const view = await render();
+  try {
+    const asked = view().assistant.ask('most expensive first');
+    await until(() => view().assistant.pending);
+    view().assistant.reset();
+    expect(await asked).toBe(false);
+    await until(() => !view().assistant.pending);
+    send();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(view().ids).toEqual(['a', 'b', 'c']);
+    expect(view().assistant.error).toBeNull();
+    expect(view().assistant.failure).toBeNull();
+    expect(view().assistant.canUndo).toBe(false);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test('never shows a raw error from the page to the user', async () => {
+  extra = {
+    headers: () => {
+      throw new Error('session store unavailable');
+    },
+  };
+  const view = await render();
+  expect(await view().assistant.ask('q')).toBe(false);
+  await until(() => view().assistant.failure !== null);
+  expect(view().assistant.error).toBe(INVALID_ANSWER);
+  expect(view().assistant.failure).toMatchObject({ code: UNEXPECTED_ERROR_CODE });
+  expect(view().assistant.failure?.cause).toBeInstanceOf(Error);
+});
+
+test('a question that succeeds clears the failure of the one before it', async () => {
+  const fetchSpy = reply(
+    Response.json({ ok: false, message: 'There is no colour column.' }, { status: 422 }),
+    ok(answer()),
+  );
+  const view = await render();
+  try {
+    const first = view().assistant.ask('red ones');
+    const second = view().assistant.ask('all');
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    // Let React render every update the two questions made.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(view().assistant.failure).toBeNull();
+    expect(view().assistant.error).toBeNull();
   } finally {
     fetchSpy.mockRestore();
   }
