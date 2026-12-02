@@ -1,5 +1,5 @@
 import type { PromptData } from '@gridsay/core';
-import type { Grid, Switches } from './boundary';
+import type { Grid } from './boundary';
 import { adapt, type GridApi } from './grid';
 
 /**
@@ -21,12 +21,12 @@ type Send = (
   conversationId: string | undefined,
   api: GridApi | null,
 ) => Promise<Sent>;
-type Call = { asked?: string; received?: string };
+type Call = { asked?: string | undefined; received?: string | undefined };
 
-export const finish = (grid: Grid | null, data: PromptData, on: Switches | undefined) =>
-  grid?.mounted() ? adapt(grid, data, on) : { response: data, applied: Promise.resolve() };
+export const finish = (grid: Grid | null, data: PromptData) =>
+  grid?.mounted() ? adapt(grid, data) : { response: data, applied: Promise.resolve() };
 
-type Line = { api: GridApi | null; queue: Promise<unknown>; pending?: Call };
+type Line = { api: GridApi | null; queue: Promise<unknown>; pending?: Call | undefined };
 
 /**
  * One prompt at a time per grid, so a follow-up is sent after the previous answer is on the grid.

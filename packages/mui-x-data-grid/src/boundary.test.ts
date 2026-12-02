@@ -141,6 +141,10 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
     return (...args: unknown[]) => {
       if (failsNow(member)) throw injected;
       const result = (value as (...a: unknown[]) => unknown)(...args);
+      // Objects the grid returns are part of the boundary: their members are listed and fail too.
+      if (result !== null && typeof result === 'object' && !Array.isArray(result)) {
+        return wrap(result, `${member}().`);
+      }
       if (member !== 'subscribeEvent') return result;
       touched.add('unsubscribe');
       if (missing('unsubscribe')) return undefined;
@@ -261,6 +265,7 @@ const DEPENDENTS: Partial<Record<Member, Effect[]>> = {
   'state.filter.filteredRowsLookup': ['select'],
   getSortedRowIds: ['select'],
   getRowNode: ['select'],
+  'getRowNode().type': ['select'],
   setRowSelectionModel: ['select'],
   'state.chartsIntegration.activeChartId': ['keepAggregation'],
   'state.aggregation.model': ['keepAggregation'],

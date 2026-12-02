@@ -1,5 +1,5 @@
 import type { PromptData } from '@gridsay/core';
-import type { Grid, Switches } from './boundary';
+import type { Grid } from './boundary';
 
 // Declared here, not taken from the grid's types, so a grid release cannot change this package's API.
 type RowId = string | number;
@@ -8,17 +8,19 @@ type ValueOption = string | number | Record<string, unknown>;
 /** The column properties the helper reads. */
 export type Column = {
   field: string;
-  type?: string;
-  filterable?: boolean;
-  sortable?: boolean;
-  groupable?: boolean;
-  pivotable?: boolean;
-  aggregable?: boolean;
-  availableAggregationFunctions?: string[];
-  filterOperators?: readonly { value: string; requiresFilterValue?: boolean }[];
-  valueOptions?: ValueOption[] | ((params: { field: string }) => ValueOption[]);
-  getOptionValue?: (option: ValueOption) => unknown;
-  getOptionLabel?: (option: ValueOption) => unknown;
+  type?: string | undefined;
+  filterable?: boolean | undefined;
+  sortable?: boolean | undefined;
+  groupable?: boolean | undefined;
+  pivotable?: boolean | undefined;
+  aggregable?: boolean | undefined;
+  availableAggregationFunctions?: string[] | undefined;
+  filterOperators?:
+    | readonly { value: string; requiresFilterValue?: boolean | undefined }[]
+    | undefined;
+  valueOptions?: ValueOption[] | ((params: { field: string }) => ValueOption[]) | undefined;
+  getOptionValue?: ((option: ValueOption) => unknown) | undefined;
+  getOptionLabel?: ((option: ValueOption) => unknown) | undefined;
 };
 
 /** The part of the grid API the helper reads and drives: what `apiRef` must point to. */
@@ -35,27 +37,31 @@ export type GridApi = {
       filteredRowsLookup: Record<RowId, boolean>;
       filterModel: {
         items: readonly {
-          id?: string | number;
+          id?: string | number | undefined;
           field: string;
           operator: string;
           value?: unknown;
         }[];
-        logicOperator?: string;
+        logicOperator?: string | undefined;
       };
     };
-    sorting: { sortModel: readonly { field: string; sort?: 'asc' | 'desc' | null }[] };
+    sorting: { sortModel: readonly { field: string; sort?: 'asc' | 'desc' | null | undefined }[] };
     rowGrouping: { model: readonly string[] };
     aggregation: { model: Record<string, string> };
     pivoting: {
       active: boolean;
       model: {
-        columns: readonly { field: string; sort?: 'asc' | 'desc'; hidden?: boolean }[];
-        rows: readonly { field: string; hidden?: boolean }[];
-        values: readonly { field: string; aggFunc: string; hidden?: boolean }[];
+        columns: readonly {
+          field: string;
+          sort?: 'asc' | 'desc' | undefined;
+          hidden?: boolean | undefined;
+        }[];
+        rows: readonly { field: string; hidden?: boolean | undefined }[];
+        values: readonly { field: string; aggFunc: string; hidden?: boolean | undefined }[];
       };
     };
     chartsIntegration: { activeChartId: string };
-    rows: { loading?: boolean };
+    rows: { loading?: boolean | undefined };
   };
 };
 
@@ -99,7 +105,9 @@ async function leavePivot(grid: Grid): Promise<boolean> {
   const restored = grid.wait('rowsSet', 1_000);
   // Without the listener the restore could land on the answer: leave pivot mode to the grid.
   if (!restored.subscribed) return false;
-  if (!grid.leavePivot()) {
+  // A grid whose `onPivotActiveChange` throws may have left pivot mode all the same: then its
+  // restore still comes, and the answer must land after it, or the restore erases the answer.
+  if (!grid.leavePivot() && grid.pivotActive() !== false) {
     restored.cancel();
     return false;
   }
@@ -116,8 +124,9 @@ async function selectWhenLoaded(grid: Grid, top: number, dataSource: boolean) {
     const loading = grid.rowsLoading();
     if (loading === undefined) return;
     if (loading) {
+      // Only the grid's own rowsSet says the new rows are there: a timeout selects nothing.
       const result = await grid.wait('rowsSet', 15_000);
-      if (result === 'failed' || result === 'detached') return;
+      if (result !== 'event') return;
       await tick();
       if (grid.rowsLoading() !== false) return;
     }
@@ -142,7 +151,9 @@ const keepAggregation = (grid: Grid, aggregation: PromptData['aggregation']) =>
  * synchronously; `applied` settles once the helper has finished its own changes after that.
  * Each step runs only on what the steps before it confirmed; the rest is left to the grid.
  */
-export async function adapt(grid: Grid, data: PromptData, on: Switches | undefined) {
+export async function adapt(grid: Grid, data: PromptData) {
+  // Read again: the grid may have changed its settings while the question was out.
+  const on = grid.switches();
   const pivots = (on ? on.pivoting : true) && 'columns' in data.pivoting;
   // Pivot mode can only be on when pivoting is, so this step needs none of the grid's settings.
   let layoutKnown = true;

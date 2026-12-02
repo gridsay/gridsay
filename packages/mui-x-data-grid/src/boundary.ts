@@ -27,6 +27,7 @@ export const MEMBERS = [
   'state.rows.loading',
   'getSortedRowIds',
   'getRowNode',
+  'getRowNode().type',
   'setRowSelectionModel',
   'setAggregationModel',
   'setPivotActive',
@@ -64,9 +65,9 @@ type RowId = string | number;
 type Sort = { field: string; sort: 'asc' | 'desc' | null };
 type FilterItem = { field: string; operator: string; value: unknown };
 export type PivotModel = {
-  columns: { field: string; sort?: 'asc' | 'desc'; hidden?: boolean }[];
-  rows: { field: string; hidden?: boolean }[];
-  values: { field: string; aggFunc: string; hidden?: boolean }[];
+  columns: { field: string; sort?: 'asc' | 'desc' | undefined; hidden?: boolean | undefined }[];
+  rows: { field: string; hidden?: boolean | undefined }[];
+  values: { field: string; aggFunc: string; hidden?: boolean | undefined }[];
 };
 
 /** `event` fired; `timeout`; `detached`: the grid is no longer mounted; `failed`: a call threw. */
@@ -138,7 +139,15 @@ export class Grid {
     const values: Record<string, unknown> = {};
     let complete = true;
     for (const key of SWITCHES) {
-      const read = this.use(`rootProps.${key}`, () => (key in props ? props[key] : fail(key)));
+      const read = this.use(`rootProps.${key}`, () => {
+        const value = key in props ? props[key] : fail(key);
+        // A prop set to `undefined` overrides the grid's default and reads as false, as the grid does.
+        const shaped =
+          key === 'rowGroupingColumnMode'
+            ? value === undefined || value === 'single' || value === 'multiple'
+            : value === undefined || isBoolean(value);
+        return shaped ? value : fail(key);
+      });
       if (read) values[key] = read.value;
       else complete = false;
     }
@@ -151,7 +160,7 @@ export class Grid {
       grouping: values.disableRowGrouping !== true,
       aggregation: values.disableAggregation !== true,
       pivoting: values.disablePivoting !== true,
-      selection: values.rowSelection !== false,
+      selection: values.rowSelection === true,
       multipleGroupingColumns: values.rowGroupingColumnMode === 'multiple',
       dataSource: dataSource.value,
     };
@@ -269,7 +278,13 @@ export class Grid {
       if (lookup[id] === false) continue;
       const node = this.use('getRowNode', (api) => api.getRowNode(id));
       if (!node) return false;
-      if (node.value?.type === 'leaf') picked.push(id);
+      const type = this.use('getRowNode().type', () =>
+        node.value === null
+          ? null
+          : string(record(node.value, 'a row node').type, 'a row node type'),
+      );
+      if (!type) return false;
+      if (type.value === 'leaf') picked.push(id);
     }
     const set = this.use('setRowSelectionModel', (api) =>
       api.setRowSelectionModel({ type: 'include', ids: new Set(picked) }),

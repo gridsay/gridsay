@@ -69,7 +69,19 @@ function toFilterValue(value: unknown): FilterValue | undefined {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value.toISOString();
   if (!Array.isArray(value)) return undefined;
   if (value.every((item) => typeof item === 'number')) return value;
-  return value.map(String);
+  const texts = value.map(toText);
+  // A value the helper cannot put into words is left out rather than guessed.
+  return texts.every((text) => text !== undefined) ? (texts as string[]) : undefined;
+}
+
+/** A filter value as text, or undefined when it has none (`String` throws on some objects). */
+function toText(value: unknown): string | undefined {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value.toISOString();
+  try {
+    return String(value);
+  } catch {
+    return undefined;
+  }
 }
 
 function readFilters(

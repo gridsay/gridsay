@@ -34,7 +34,7 @@
   ],
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc",
+    "typecheck": "tsc && tsc -p tsconfig.exact.json",
     "test": "vitest run",
     "check:package": "publint --strict && attw --pack . --profile esm-only"
   },

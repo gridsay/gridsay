@@ -9,7 +9,7 @@ import {
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
-import { type Failure, Grid, type Member, type Switches } from './boundary';
+import { type Failure, Grid, type Member } from './boundary';
 import { type GridApi, gridWarning } from './grid';
 import { finish, oneAtATime, type PromptResolver } from './queue';
 import { readSnapshot } from './snapshot';
@@ -32,28 +32,30 @@ export type PromptResolverOptions = {
   /** Where the prompt is posted: your own proxy route, or the Gridsay gateway. */
   url: string;
   /** With it, the helper describes the grid to the server and adapts answers to the grid. */
-  apiRef?: { readonly current: GridApi | null };
+  apiRef?: { readonly current: GridApi | null } | undefined;
   /** Added to each request. */
-  headers?: RequestHeaders | (() => RequestHeaders | Promise<RequestHeaders>);
+  headers?: RequestHeaders | (() => RequestHeaders | Promise<RequestHeaders>) | undefined;
   /** A publishable key, sent as `x-api-key`. */
-  publishableKey?: string;
+  publishableKey?: string | undefined;
   /** The end user's token, fetched for every request and sent as a bearer token. */
-  getToken?: RequestOptions['getToken'];
-  additionalContext?: string;
-  privateMode?: boolean;
+  getToken?: RequestOptions['getToken'] | undefined;
+  additionalContext?: string | undefined;
+  privateMode?: boolean | undefined;
   /** Your id for the end user. */
-  referenceId?: string;
+  referenceId?: string | undefined;
 };
 
 /** Replaces `unstable_gridDefaultPromptResolver` as the grid's `onPrompt`. */
 export function createPromptResolver(options: PromptResolverOptions): PromptResolver {
   const { url, apiRef } = options;
   const promptOptions = promptOptionsOf(options);
-  // Each part of the grid that fails is reported once per resolver, when the question that met it
-  // has settled, whatever it ended in: the first question to meet a failure prints the full
-  // warning, later questions one short line per part not reported yet. Bounded by `MEMBERS`.
+  // Each part of the grid that fails is reported once per resolver, by the first question to meet
+  // it (its owner), once that question has settled, whatever it ended in. The first question to
+  // meet any failure prints the full warning; other owners print one short line per part.
+  // Ownership is taken when the failure happens, so an earlier error is never lost to a question
+  // that settles first. Bounded by `MEMBERS`.
   let holder: Failure[] | undefined;
-  const reported = new Set<Member>();
+  const owner = new Map<Member, Failure[]>();
 
   async function send(
     query: string,
@@ -63,20 +65,21 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
   ) {
     const failures: Failure[] = [];
     const flush = () => {
-      const fresh = failures.filter((f) => !reported.has(f.member));
-      if (holder === failures && fresh.length > 0) {
-        console.warn(gridWarning(fresh.map((f) => f.member)), ...fresh.map((f) => f.error));
-      } else {
-        for (const { member, error } of fresh) {
-          if (reported.has(member)) continue;
-          console.warn(
-            `@gridsay/mui-x-data-grid: ${member} could not be read or changed; skipped.`,
-            error,
-          );
-          reported.add(member);
-        }
+      const mine = failures.filter((f) => owner.get(f.member) === failures);
+      if (mine.length === 0) return;
+      if (holder === failures) {
+        console.warn(gridWarning(mine.map((f) => f.member)), ...mine.map((f) => f.error));
+        return;
       }
-      for (const { member } of fresh) reported.add(member);
+      const printed = new Set<Member>();
+      for (const { member, error } of mine) {
+        if (printed.has(member)) continue;
+        printed.add(member);
+        console.warn(
+          `@gridsay/mui-x-data-grid: ${member} could not be read or changed; skipped.`,
+          error,
+        );
+      }
     };
     const grid = api
       ? new Grid(
@@ -84,19 +87,20 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
           () => apiRef?.current === api,
           (failure) => {
             failures.push(failure);
+            if (!owner.has(failure.member)) owner.set(failure.member, failures);
             holder ??= failures;
           },
         )
       : null;
     try {
-      const body: PromptRequest = { context, query, conversationId, options: promptOptions };
-      let on: Switches | undefined;
-      if (grid) {
+      const body: PromptRequest = { context, query, options: promptOptions };
+      if (conversationId !== undefined) body.conversationId = conversationId;
+      // A grid unmounted while this question waited in line is not described, nor touched later.
+      if (grid?.mounted()) {
         const columns = grid.columns();
-        on = grid.switches();
-        body.grid = readSnapshot(grid, columns, on);
+        body.grid = readSnapshot(grid, columns, grid.switches());
       }
-      const sent = await ask(body, grid, on);
+      const sent = await ask(body, grid);
       return { ...sent, applied: sent.applied.finally(flush) };
     } catch (error) {
       flush();
@@ -104,7 +108,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     }
   }
 
-  async function ask(body: PromptRequest, grid: Grid | null, on: Switches | undefined) {
+  async function ask(body: PromptRequest, grid: Grid | null) {
     const init = {
       method: 'POST',
       headers: await requestHeaders(options),
@@ -118,7 +122,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     }
     const data = await readResponse(response);
     // Unmounted, or replaced, while the question was out: the helper no longer touches that grid.
-    return finish(grid, data, on);
+    return finish(grid, data);
   }
 
   // The grid shows a rejection's message as it is: what the page throws must not reach users.

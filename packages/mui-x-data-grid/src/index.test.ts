@@ -747,6 +747,184 @@ describe('the one warning', () => {
   });
 });
 
+describe('the grid changing or failing around an answer', () => {
+  const gated = () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { gate, release };
+  };
+  const rootPropsOf = (api: GridApi) => {
+    const symbol = Object.getOwnPropertySymbols(api)[0] as symbol;
+    return (Reflect.get(api, symbol) as { rootProps: Record<string, unknown> }).rootProps;
+  };
+  const grouped = answer({
+    grouping: [{ column: 'country' }],
+    sorting: [{ column: 'country', direction: 'desc' }],
+  });
+
+  test('onPivotActiveChange throwing after pivot mode is off: the answer lands after the restore', async () => {
+    const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    reply = () => json({ ok: true, data: grouped });
+    const grid = fakeGrid();
+    grid.api.state.pivoting.active = true;
+    const thrown = new Error('onPivotActiveChange failed');
+    const leave = grid.api.setPivotActive;
+    grid.api.setPivotActive = (active) => {
+      leave(active);
+      throw thrown;
+    };
+    let restored = false;
+    const emit = grid.grid.emitRowsSet;
+    grid.grid.emitRowsSet = () => {
+      restored = true;
+      emit();
+    };
+    const result = await resolver({ apiRef: { current: grid.api } })('q', '[]');
+    // Returned only after the grid's restore, so the restore cannot erase the answer.
+    expect(restored).toBe(true);
+    expect(result.sorting).toEqual([
+      { column: '__row_group_by_columns_group__', direction: 'desc' },
+    ]);
+    await ticks();
+    expect(warn.mock.calls[0]?.slice(1)).toEqual([thrown]);
+    warn.mockRestore();
+    fetch.mockRestore();
+  });
+
+  test('a filter value with no text form is left out, and the question goes ahead', async () => {
+    const fetch = mockFetch();
+    const grid = fakeGrid();
+    grid.api.state.filter.filterModel.items = [
+      { field: 'tags', operator: 'isAnyOf', value: [Object.create(null)] },
+      { field: 'country', operator: 'equals', value: 'Germany' },
+    ];
+    await expect(resolver({ apiRef: { current: grid.api } })('q', '[]')).resolves.toMatchObject({
+      conversationId: 'c1',
+    });
+    expect(bodyOf().grid?.state?.filters).toEqual([
+      { column: 'country', operator: 'equals', value: 'Germany' },
+    ]);
+    fetch.mockRestore();
+  });
+
+  test('a data source whose rows never announce themselves: no selection at the timeout', async () => {
+    vi.useFakeTimers();
+    const fetch = mockFetch();
+    reply = () => json({ ok: true, data: answer({ select: 2 }) });
+    const grid = fakeGrid({ dataSource: {} });
+    grid.grid.ids = ['old-a', 'old-b'];
+    grid.api.state.rows.loading = true;
+    void resolver({ apiRef: { current: grid.api } })('q', '[]');
+    await vi.advanceTimersByTimeAsync(10);
+    // Loading cleared without rowsSet: the rows on the grid may still be the old page's.
+    grid.api.state.rows.loading = false;
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(grid.grid.selected).toBeUndefined();
+    vi.useRealTimers();
+    fetch.mockRestore();
+  });
+
+  test('settings changed while the question was out: the answer follows the grid as it is now', async () => {
+    const fetch = mockFetch();
+    const { gate, release } = gated();
+    reply = async () => {
+      await gate;
+      return json({ ok: true, data: grouped });
+    };
+    const grid = fakeGrid();
+    const asked = resolver({ apiRef: { current: grid.api } })('q', '[]');
+    await ticks();
+    rootPropsOf(grid.api).rowGroupingColumnMode = 'multiple';
+    release();
+    expect((await asked).sorting).toEqual([
+      { column: '__row_group_by_columns_group_country__', direction: 'desc' },
+    ]);
+    fetch.mockRestore();
+  });
+
+  test('a setting in a shape the tested grid never gives is a failure, not a guess', async () => {
+    const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    reply = () => json({ ok: true, data: answer({ select: 2 }) });
+    const grid = fakeGrid({ rowSelection: { enabled: false } });
+    grid.grid.ids = ['a', 'b', 'c'];
+    await resolver({ apiRef: { current: grid.api } })('q', '[]');
+    await ticks();
+    expect(grid.grid.selected).toBeUndefined();
+    expect(String(warn.mock.calls[0]?.[0])).toContain('rootProps.rowSelection');
+    warn.mockRestore();
+    fetch.mockRestore();
+  });
+
+  test('a question that waited in line for a grid unmounted meanwhile never reads it', async () => {
+    const fetch = mockFetch();
+    const { gate, release } = gated();
+    reply = async (index) => {
+      if (index === 0) await gate;
+      return json({ ok: true, data: answer() });
+    };
+    const grid = fakeGrid();
+    let reads = 0;
+    const columns = grid.api.getAllColumns;
+    grid.api.getAllColumns = () => {
+      reads += 1;
+      return columns();
+    };
+    const apiRef: { current: GridApi | null } = { current: grid.api };
+    const onPrompt = resolver({ apiRef });
+    const first = onPrompt('one', '[]');
+    const second = onPrompt('two', '[]');
+    await ticks();
+    apiRef.current = null;
+    release();
+    await Promise.all([first, second]);
+    expect(reads).toBe(1);
+    expect(bodyOf(1).grid).toBeUndefined();
+    fetch.mockRestore();
+  });
+
+  test('two questions on successive grids failing on the same part: the first keeps its warning', async () => {
+    const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { gate, release } = gated();
+    reply = async (index) => {
+      if (index === 0) await gate;
+      return json({ ok: true, data: answer() });
+    };
+    const failing = (grid: ReturnType<typeof fakeGrid>) => {
+      const error = new Error('chart state moved');
+      Object.defineProperty(grid.api.state, 'chartsIntegration', {
+        get() {
+          throw error;
+        },
+      });
+      return error;
+    };
+    const first = fakeGrid();
+    const firstError = failing(first);
+    const apiRef: { current: GridApi | null } = { current: first.api };
+    const onPrompt = resolver({ apiRef });
+    const asked = onPrompt('one', '[]');
+    await ticks();
+    const second = fakeGrid();
+    failing(second);
+    apiRef.current = second.api;
+    await onPrompt('two', '[]');
+    await ticks();
+    expect(warn).not.toHaveBeenCalled();
+    release();
+    await asked;
+    await ticks();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.slice(1)).toEqual([firstError]);
+    warn.mockRestore();
+    fetch.mockRestore();
+  });
+});
+
 describe('a grid unmounted while a question is out', () => {
   test('is not touched: no leaving pivot mode, no selection, and the answer still resolves', async () => {
     const fetch = mockFetch();
