@@ -1,4 +1,4 @@
-# Example: AG Grid AI Toolkit (early access)
+# Example: AG Grid AI Toolkit
 
 A Next.js app with AG Grid Enterprise over 500 generated sales deals, and a panel beside it: the
 question, the sentence that comes back, a line per change the grid made, a short history and undo.
@@ -6,13 +6,14 @@ The browser uses `createAgGridAssistant` from `@gridsay/ag-grid` and posts to th
 `app/api/ag-grid/route.ts`, which adds your secret key and forwards to
 `https://api.gridsay.com/api/v1/aggrid/prompt`.
 
-**Early access.** The AG Grid endpoint answers requests today, and they use your credits. It is
-not supported yet, and its behaviour and price may change. Join the early-access list at
-[gridsay.com/ag-grid](https://gridsay.com/ag-grid).
+Where this stands: [gridsay.com/features#status](https://gridsay.com/features#status). The
+package's own README is [`packages/ag-grid`](../../packages/ag-grid).
 
-**You need your own AG Grid Enterprise licence.** The AI Toolkit is an Enterprise feature; without
-a licence key AG Grid shows its watermark and a console notice, and its trial terms allow
-evaluation only. Put your key in `NEXT_PUBLIC_AG_GRID_LICENSE_KEY`.
+**You need your own AG Grid Enterprise licence.** This example installs AG Grid Enterprise from
+npm; none of it is in this repository. AG Grid lets you test Enterprise on your own machine
+without a key. Anything else, including hosting this app, needs your own AG Grid Enterprise
+licence key in `NEXT_PUBLIC_AG_GRID_LICENSE_KEY`. An app you publish must carry AG Grid's
+copyright notice (EULA cl. 3.6).
 
 ## Before you deploy: add your sign-in check
 
@@ -43,5 +44,4 @@ request without the check never reaches Gridsay.
 | `app/api/ag-grid/authorize.ts` | Who may ask: replace it with your sign-in check before you deploy. |
 | `app/api/ag-grid/route.ts` | Adds the secret key and forwards to Gridsay. |
 
-Not affiliated with or endorsed by MUI or AG Grid. MUI and AG Grid are trademarks of their
-respective owners.
+AG Grid is a trademark of AG Grid Ltd. Gridsay is an independent product, not affiliated with, sponsored or endorsed by AG Grid Ltd.

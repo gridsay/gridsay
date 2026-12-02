@@ -1,91 +1,207 @@
 # @gridsay/ag-grid
 
-The Gridsay adapter for AG Grid's AI Toolkit (AG Grid Enterprise, 34.3 and later; written against
-36.x). AG Grid gives you a schema of the state your grid accepts and no model: this reads the
-schema and the grid's state, posts them with the question, applies the answer with `setState`,
-and gives you the sentence to show.
+An adapter between AG Grid's AI Toolkit and Gridsay. It contains no AG Grid code: you install AG Grid yourself, under your own AG Grid licence.
 
-> **Early access.** The Gridsay endpoint for AG Grid (`/api/v1/aggrid/prompt`) answers requests
-> today, and they use your credits. It is not supported yet, and its behaviour and price may
-> change. Join the early-access list at [gridsay.com/ag-grid](https://gridsay.com/ag-grid).
+Your users ask the grid in plain words: "orders over 500 from Germany, newest first". The helper sends the question, the grid's schema and its state to Gridsay, applies the answer with `setState`, and gives you one sentence to show. Where this stands: [gridsay.com/features#status](https://gridsay.com/features#status). More: [gridsay.com/product/ag-grid](https://gridsay.com/product/ag-grid).
+
+## Before you start
+
+- **AG Grid 36.x.** This is written for 36.x and checked against AG Grid 36.0.0 and the newest 36.x. Older versions are not tested.
+- **Your own AG Grid Enterprise licence.** AG Grid's AI features need it. Trying it on your own machine works without one: AG Grid prints a notice in the console and shows no watermark on localhost. Anything else, such as a deployed app, needs your licence key.
+- **A Gridsay secret key.** Create one in the Gridsay console, under Keys. It stays on your server.
+
+## From nothing to a first answer
+
+### 1. Install
 
 ```sh
-npm install @gridsay/ag-grid
+npm install @gridsay/ag-grid ag-grid-community ag-grid-enterprise
 ```
 
-No peer dependencies and nothing imported from AG Grid: the grid's API is described by shape, so
-your own `GridApi` fits. A hand-written stand-in for the grid, such as a test double, needs
-`getColumn` as well as the state and schema methods. The AI Toolkit is part of AG Grid Enterprise, a commercial package: you
-need your own AG Grid licence, and the grid shows AG Grid's watermark and console notice without
-one.
+For React, add `ag-grid-react`.
 
-## Usage
+### 2. Register the AG Grid modules
+
+The helper reads the grid through two modules: `AiToolkitModule` from `ag-grid-enterprise` and `GridStateModule` from `ag-grid-community`. Register them with the modules your grid already uses (`AllEnterpriseModule` includes both).
 
 ```ts
+import { GridStateModule, ModuleRegistry } from 'ag-grid-community';
+import { AiToolkitModule } from 'ag-grid-enterprise';
+
+ModuleRegistry.registerModules([GridStateModule, AiToolkitModule]);
+```
+
+### 3. Add a server route
+
+The route adds your secret key and refuses callers who are not signed in. Anyone who can reach it spends your credits, so keep the check. This one is for Next.js, at `app/api/ag-grid/route.ts`; any server can do the same.
+
+```ts
+// Replace with your app's own sign-in check, such as a session cookie. As written it refuses everyone.
+const isSignedIn = async (_request: Request) => false;
+
+export async function POST(request: Request) {
+  if (!(await isSignedIn(request))) {
+    return Response.json({ ok: false, message: 'Sign in to use the assistant.' }, { status: 401 });
+  }
+  const response = await fetch('https://api.gridsay.com/api/v1/aggrid/prompt', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': process.env.GRIDSAY_SECRET_KEY ?? '' },
+    body: await request.text(),
+    redirect: 'error', // never send the key on to a redirect target
+  });
+  return new Response(response.body, { status: response.status, headers: { 'content-type': 'application/json' } });
+}
+```
+
+Put the key in `.env.local` as `GRIDSAY_SECRET_KEY`. Never put it in the browser.
+
+To try it on your own machine, let the route through only in development, as the example's `authorize.ts` does. Put your real check back before you deploy.
+
+```ts
+const isSignedIn = async (_request: Request) => process.env.NODE_ENV === 'development';
+```
+
+### 4. Wire the helper to the grid
+
+Create the assistant once, when the grid is ready.
+
+React:
+
+```tsx
+import { type AgGridAssistant, createAgGridAssistant } from '@gridsay/ag-grid';
+import type { ColDef } from 'ag-grid-community';
+import { AgGridReact } from 'ag-grid-react';
+import { useRef } from 'react';
+
+type Order = { country: string; amount: number; date: string };
+
+const columnDefs: ColDef<Order>[] = [{ field: 'country' }, { field: 'amount' }, { field: 'date' }];
+
+export function Orders({ rowData }: { rowData: Order[] }) {
+  const assistant = useRef<AgGridAssistant | null>(null);
+  return (
+    <>
+      <AgGridReact
+        rowData={rowData}
+        columnDefs={columnDefs}
+        onGridReady={(event) => {
+          assistant.current = createAgGridAssistant(event.api, { url: '/api/ag-grid' });
+        }}
+      />
+      <button
+        type="button"
+        onClick={async () => alert(await assistant.current?.ask('orders over 500 from Germany'))}
+      >
+        Ask
+      </button>
+    </>
+  );
+}
+```
+
+Plain JavaScript:
+
+```js
 import { createAgGridAssistant } from '@gridsay/ag-grid';
+import { createGrid } from 'ag-grid-community';
 
-// `api` is the grid's API, from `onGridReady` or `createGrid`.
-// Register AiToolkitModule and GridStateModule.
-const { ask, undo } = createAgGridAssistant(api, {
-  url: '/api/ag-grid', // your route, which adds your secret key and forwards to Gridsay
-  schema: { columns: { country: { description: 'Where the order ships', includeSetValues: true } } },
-});
+// `rowData` and `columnDefs` are your own.
+const api = createGrid(document.querySelector('#grid'), { rowData, columnDefs });
+const { ask, undo } = createAgGridAssistant(api, { url: '/api/ag-grid' });
+```
 
+### 5. Ask
+
+```js
 const sentence = await ask('orders over 500 from Germany, newest first'); // show it to the user
 const restored = await undo(); // false when there is nothing to undo
 ```
 
-`ask` rejects with a sentence for the end user ("Sign in to use the assistant.", "The connection
-was interrupted. Try again.", or the server's own message when it turns the question down: a limit
-reached, or a question it cannot apply to this grid). Catch it and show `error.message`.
+The grid changes, and `sentence` says what changed. Each answer's conversation goes with the next question, so "only the paid ones" builds on the last answer. To start a new conversation, create a new assistant.
+
+### 6. See a refusal
+
+When the assistant cannot do what was asked, or something goes wrong, `ask` rejects with a `GridsayError`. Its `message` is always a sentence you can show your user. The rest is for you.
+
+```ts
+import { GridsayError } from '@gridsay/ag-grid';
+
+try {
+  showToUser(await ask('make a chart of orders by country'));
+} catch (error) {
+  if (!(error instanceof GridsayError)) throw error;
+  showToUser(error.message); // for a question the assistant declines: its own sentence
+  console.warn(error.status, error.code, error.retryAfter, error.detail);
+}
+```
+
+Show `error.message` to your user; tell failures apart by `error.code`, never by the message, because messages may change.
+
+A declined question has `status` 422 and `code` `query_not_understood`, and the grid is unchanged. A caller your route turns away gets `status` 401, `code` `unauthenticated_user` and the sentence your route sent, "Sign in to use the assistant." above.
+
+## Options
+
+`createAgGridAssistant(api, options)` returns `{ ask, undo }`.
 
 | Option | Meaning |
 |---|---|
-| `url` | Required. Where the prompt is posted: your route, or `https://api.gridsay.com/api/v1/aggrid/prompt` with a `publishableKey`. |
-| `schema` | Passed as it is to `getStructuredSchema`: `exclude` (`'aggregation'`, `'filter'`, `'sort'`, `'pivot'`, `'columnVisibility'`, `'columnSizing'`, `'rowGroup'`) and `columns` (a `description` and `includeSetValues` per column id). Descriptions and set values are sent to the server and the model. |
-| `headers`, `publishableKey`, `getToken` | As in `@gridsay/mui-x-data-grid`. |
-| `additionalContext`, `privateMode`, `referenceId` | Sent in the request's `options`. |
+| `url` | Required. Where the question is posted: your route. To call Gridsay from the browser with a publishable key, use `https://api.gridsay.com/api/v1/aggrid/prompt`; the key needs your site's origin and a way to identify end users, both set in the console. |
+| `schema` | Passed as it is to `getStructuredSchema`: `exclude` (`'aggregation'`, `'filter'`, `'sort'`, `'pivot'`, `'columnVisibility'`, `'columnSizing'`, `'rowGroup'`) and `columns` (a `description` and `includeSetValues` per column id). |
+| `headers` | Extra request headers, or a function that returns them. |
+| `publishableKey`, `getToken` | For calling Gridsay from the browser. `publishableKey` is sent as `x-api-key`; `getToken` returns the signed-in user's token, sent as a bearer token. |
+| `additionalContext` | Extra text for the assistant about your grid. |
+| `privateMode` | Gridsay stores counters only, never the question or the answer. |
+| `referenceId` | Your id for the end user. |
 
 ## Errors
 
-`ask` rejects with a `GridsayError`: show its `message` to your user, and read its `code` (such as
-`quota_exceeded` or `rate_limited`), `status`, `retryAfter` and `detail` to see why.
+What `ask` meets. Compare `error.code`, never `error.message`.
+
+From Gridsay, with the server's own `code` and `status`:
+
+| Error | Cause | Fix |
+|---|---|---|
+| 400 `invalid_request` | Gridsay could not read the request: the schema or state is too large or is not what the grid produces, or the question or `additionalContext` is too long. `error.detail` says which. | Forward the body unchanged from your route. Shorten the text, or leave sections out with `schema: { exclude: [...] }`. |
+| 413 `context_too_large` | The question, schema and state together are more than the assistant accepts. `error.detail` gives the size and the limit. | Leave sections out with `schema.exclude`, send fewer columns, shorter descriptions or fewer set values (`includeSetValues`). Not charged. |
+| 429 `rate_limited` | A limit on your key or your user was reached, or the assistant is busy. | Wait `error.retryAfter` seconds when it is set, then ask again. Not charged. |
+| 502 `upstream_unavailable` | The model service failed, or its answer did not fit your grid. | Ask again. If one question keeps failing, reword it. Not charged. |
+
+A refused question that reached the model (422) is charged; a failed one (502) is not.
+
+From the helper itself, with no gateway involved. Each code is exported as `<NAME>_CODE` beside its sentence (`NO_SCHEMA_CODE` beside `NO_SCHEMA`, and so on):
+
+| `code` | Sentence | Cause | Fix |
+|---|---|---|---|
+| `no_schema` | `NO_SCHEMA`: "The assistant can't read this grid's schema. Register AiToolkitModule and GridStateModule." | The grid gave no schema. Nothing was sent. | Register both modules (step 2). |
+| `no_state` | `NO_STATE`: "The assistant can't read this grid's state. Register AiToolkitModule and GridStateModule." | The grid gave no state. Nothing was sent. | Register both modules (step 2). |
+| `cannot_apply` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | The grid refused the answer in `setState` and was put back as it was. What the grid threw is in `error.cause`. | Ask again. If it repeats, read `error.cause`. |
+| `unauthenticated_user` | `SIGN_IN`: "Sign in to use the assistant." | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. | Sign the user in, or fix `getToken` or your route's sign-in check. |
+| `unexpected_error` | `INVALID_ANSWER` | Your `headers` function threw. What it threw is in `error.cause`. | Fix `headers`. |
+| `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request did not get an answer, or the answer was cut off. `error.status` is set when a response arrived. | Check that your route is running, then ask again. |
+| `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `error.status` 404 usually means a wrong route path. | Check `url` and your route. |
+| `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. | Make your route return Gridsay's response unchanged. |
+
+A 401 from your own route has status 401 and code `unauthenticated_user`, unless its body names another code.
 
 ## How it behaves
 
-- **Every question reads the grid again**: its schema and its state, so manual changes and
-  follow-ups are seen. The conversation id from each answer is sent with the next question. On a
-  very wide grid a follow-up may see only the latest exchange.
-- **One question at a time.** `ask` and `undo` run in call order; each waits for earlier ones.
-- **An answer that changes nothing leaves the grid alone.** When the answer leaves every section
-  as it is, `setState` is not called, `undo` still puts back the answer before it, and the
-  sentence says why.
-- **A grid that rejects the answer** is put back as it was and `ask` rejects.
-- **`undo` puts back the sections the last answer changed**, leaving scroll, selection and
-  anything else as they are now. It undoes one answer; it does not stack.
-- Register both **AiToolkitModule and GridStateModule**. Without either, `ask` sends nothing and
-  rejects with "The assistant can't read this grid's schema. Register AiToolkitModule and
-  GridStateModule." (`NO_SCHEMA`), or the matching "state" message (`NO_STATE`).
-- Missing or null pivot sections turn pivot mode off, including on undo, unless pivot is ignored.
-- **Pivot mode.** There AG Grid builds the schema from the pivot result columns and, when they
-  cannot group or pivot, leaves out `pivot` and `rowGroup`. The helper sends those two sections as
-  it last read them outside pivot mode, keeping only the columns the grid still has and that still
-  allow grouping or pivoting (`getColumn`), so "turn the pivot off" and "start over" can be
-  answered. Filters, visibility and widths still name only the pivot result columns there, and a
-  grid that opens in pivot mode has no earlier sections until it leaves it once (by undo or your
-  own reset).
+- **Every question reads the grid again**: its schema and state, so manual changes and follow-ups are seen. On a very wide grid a follow-up may see only the latest exchange.
+- **One question at a time.** `ask` and `undo` run in call order.
+- **An answer that changes nothing leaves the grid alone.** `setState` is not called, and the sentence says why.
+- **A grid that rejects the answer** is put back as it was, and `ask` rejects with `cannot_apply`.
+- **`undo` puts back the sections the last answer changed**, leaving scroll, selection and anything else as they are now. It undoes one answer; it does not stack.
+- **What is sent**: the question, the grid's schema and state, and, only if you ask for them in `schema.columns`, column descriptions and set values, which come from your rows. The helper does not read your row data.
 
-## Status
+## Pivot mode
 
-0.1.0, early access: the package is complete and tested; the endpoint it calls answers today but
-is not supported yet, and its behaviour and price may change. The package API may change before
-1.0. ESM only.
+In pivot mode AG Grid builds the schema from the pivot result columns and, when they cannot group or pivot, leaves out `pivot` and `rowGroup`. The helper sends those two sections as it last read them outside pivot mode, keeping only the columns the grid still has and that still allow grouping or pivoting. So "turn the pivot off" and "start over" work.
 
-Example: [`examples/ag-grid`](https://github.com/gridsay/gridsay/tree/main/examples/ag-grid).
+What it cannot do: in pivot mode, filters, visibility and widths name only the pivot result columns. A grid that opens in pivot mode has no earlier sections until it leaves pivot mode once.
 
-Not affiliated with or endorsed by MUI or AG Grid. MUI and AG Grid are trademarks of their
-respective owners.
+## Licence and attribution
 
-## Licence
+This package is MIT licensed.
 
-MIT
+AG Grid is a trademark of AG Grid Ltd. Gridsay is an independent product, not affiliated with, sponsored or endorsed by AG Grid Ltd.
+
+A runnable example: [examples/ag-grid](https://github.com/gridsay/gridsay/tree/main/examples/ag-grid).

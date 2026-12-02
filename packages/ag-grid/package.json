@@ -1,14 +1,14 @@
 {
   "name": "@gridsay/ag-grid",
   "version": "0.1.0",
-  "description": "Gridsay adapter for the AG Grid AI Toolkit (early access).",
+  "description": "Gridsay adapter for AG Grid's AI Toolkit. Not affiliated with AG Grid Ltd.",
   "keywords": [
     "gridsay",
     "ai",
     "ag-grid",
     "ai-toolkit"
   ],
-  "homepage": "https://gridsay.com/ag-grid",
+  "homepage": "https://gridsay.com/product/ag-grid",
   "bugs": {
     "url": "https://github.com/gridsay/gridsay/issues"
   },
@@ -38,6 +38,14 @@
   },
   "dependencies": {
     "@gridsay/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "ag-grid-community": ">=36 <37"
+  },
+  "peerDependenciesMeta": {
+    "ag-grid-community": {
+      "optional": true
+    }
   },
   "publishConfig": {
     "access": "public",

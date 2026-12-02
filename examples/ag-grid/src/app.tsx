@@ -15,7 +15,7 @@ import {
   theme,
 } from './grid-config';
 
-// Optional. Without your own AG Grid Enterprise licence the grid shows AG Grid's watermark.
+// Needed beyond testing on your own machine. On localhost AG Grid runs without one.
 const licenseKey = process.env.NEXT_PUBLIC_AG_GRID_LICENSE_KEY;
 if (licenseKey) LicenseManager.setLicenseKey(licenseKey);
 
@@ -220,7 +220,6 @@ export function App() {
           <span className="label">AG Grid demo</span>
         </div>
         <div className="bar-end">
-          <span className="badge badge-neutral">Early access</span>
           <ThemeToggle />
         </div>
       </header>

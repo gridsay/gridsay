@@ -47,14 +47,27 @@ from the browser, pass that URL with a `publishableKey` and `getToken`; see
 | `apiRef` | The grid's `apiRef`. With it, the helper describes the grid to the server and adapts answers to it. Without it, you still get answer checking and readable errors. |
 | `headers` | An object, or a function returning one (it may be async), added to each request. |
 | `publishableKey` | A publishable key, sent as `x-api-key`. For calling the gateway from the browser. |
-| `getToken` | Returns your end user's token, called for every request and sent as `Authorization: Bearer …`. If it throws or returns nothing, the prompt fails with "Sign in to use the assistant." and nothing is sent. |
+| `getToken` | Returns your end user's token, called for every request and sent as `Authorization: Bearer …`. If it throws or returns nothing, the prompt fails with "Sign in to use the assistant." (`unauthenticated_user`) and nothing is sent. |
 | `additionalContext`, `privateMode`, `referenceId` | Sent in the request's `options`, as the stock resolver sends them. |
 
 ## Errors
 
 The resolver rejects with a `GridsayError`; the grid shows its `message` to your user as it is.
-To log why, wrap the resolver and read the error's `code` (such as `quota_exceeded` or
-`rate_limited`), `status` (404 when `url` is wrong), `retryAfter` and `detail`.
+To log why, wrap the resolver and read the error's `code`, `status`, `retryAfter` and `detail`.
+`code` is the gateway's (such as `quota_exceeded` or `rate_limited`) or one of the helper's own,
+below. Compare codes, never messages: the messages may change.
+
+The helper's own failures, each code exported as `<NAME>_CODE` beside its sentence:
+
+| `code` | Sentence | When |
+|---|---|---|
+| `unauthenticated_user` | `SIGN_IN`: "Sign in to use the assistant." | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. |
+| `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw. The user sees this sentence, never the text of what it threw; the original is in `cause`. |
+| `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
+| `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
+| `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. |
+
+An error from the gateway keeps the gateway's own code, `status`, `retryAfter` and `detail`.
 
 ## What changes compared with the stock resolver
 
@@ -64,10 +77,8 @@ To log why, wrap the resolver and read the error's `code` (such as `quota_exceed
   `availableAggregationFunctions`), singleSelect values and labels, and the filters, sorting,
   grouping, aggregation and pivot the user has now, including changes made by hand.
 - **Answers are checked before the grid touches them.** A malformed answer leaves the grid as it
-  was. End users see short messages instead of browser errors:
-  "The connection was interrupted. Try again.", "The assistant couldn't respond. Try again." and
-  "The assistant couldn't complete your request. Try again." Messages from the server are shown
-  as they are.
+  was. End users see short messages instead of browser errors
+  (see Errors). Messages from the server are shown as they are.
 - **Top N works.** Asking for more rows than exist, or for rows spread over several pages, selects
   the rows that exist. With a data source, selection waits for the new rows.
 - **Sorting a grouped column reorders the groups.** The sort is moved to the grouping column the
@@ -97,13 +108,14 @@ To log why, wrap the resolver and read the error's `code` (such as `quota_exceed
 
 ## Status
 
-0.1.0, the first public release. The MUI X Data Grid endpoint is served today. The API may change
-before 1.0. ESM only, no runtime dependencies besides `@gridsay/core`.
+0.1.0, the first public release. Where this stands:
+[gridsay.com/features#status](https://gridsay.com/features#status). The API may change before 1.0.
+ESM only, no runtime dependencies besides `@gridsay/core`.
 
 Example: [`examples/mui-x-data-grid`](https://github.com/gridsay/gridsay/tree/main/examples/mui-x-data-grid).
 
-Not affiliated with or endorsed by MUI or AG Grid. MUI and AG Grid are trademarks of their
-respective owners.
+Gridsay is an independent product, not affiliated with, sponsored or endorsed by MUI. MUI is a
+trademark of its owner.
 
 ## Licence
 
