@@ -8,7 +8,15 @@ import type {
 } from '@gridsay/core';
 import { isRecord } from '@gridsay/core/internal';
 import type { ValueOptions } from '@mui/x-data-grid-premium';
-import { type Column, type GridApi, SINGLE_GROUPING_FIELD, type Switches } from './grid';
+import {
+  attempt,
+  type Column,
+  type GridApi,
+  type Report,
+  readActiveChart,
+  SINGLE_GROUPING_FIELD,
+  type Switches,
+} from './grid';
 
 type Option = NonNullable<GridColumnLimits['options']>[number];
 type State = NonNullable<GridSnapshot['state']>;
@@ -88,15 +96,34 @@ function readFilters(api: GridApi, columns: Map<string, Column>): ColumnFilter[]
   });
 }
 
-function readState(api: GridApi, columns: Map<string, Column>): State {
-  const { filter, sorting, rowGrouping, aggregation, pivoting } = api.state;
-  const state: State = {};
-  const filters = readFilters(api, columns);
-  if (filters.length > 0) state.filters = filters;
-  if (filters.length > 1 && filter.filterModel.logicOperator === 'or') state.filterOperator = 'or';
+/**
+ * The grid's current view, or undefined when part of it cannot be read: a partial state would
+ * tell the server the missing part is empty, so it is left out whole.
+ */
+function readState(api: GridApi, columns: Map<string, Column>, report: Report): State | undefined {
+  const filter = attempt(report, 'state.filter', () => ({
+    filters: readFilters(api, columns),
+    or: api.state.filter.filterModel.logicOperator === 'or',
+  }));
+  const sortModel = attempt(report, 'state.sorting', () => [...api.state.sorting.sortModel]);
+  const rowGrouping = attempt(report, 'state.rowGrouping', () => [...api.state.rowGrouping.model]);
+  const aggregation = attempt(report, 'state.aggregation', () => ({
+    ...api.state.aggregation.model,
+  }));
+  const pivoting = attempt(report, 'state.pivoting', () => {
+    const { active, model } = api.state.pivoting;
+    if (typeof active !== 'boolean') throw new TypeError('pivoting.active');
+    return active ? { active, model: readPivot(model) } : { active };
+  });
+  if (!filter || !sortModel || !rowGrouping || !aggregation || !pivoting) return undefined;
 
-  const grouping = pivoting.active ? [] : rowGrouping.model;
-  const sorts = sorting.sortModel.flatMap((item) => {
+  const state: State = {};
+  const { filters } = filter;
+  if (filters.length > 0) state.filters = filters;
+  if (filters.length > 1 && filter.or) state.filterOperator = 'or';
+
+  const grouping = pivoting.active ? [] : rowGrouping;
+  const sorts = sortModel.flatMap((item) => {
     const column =
       item.field === SINGLE_GROUPING_FIELD
         ? grouping[0]
@@ -105,25 +132,28 @@ function readState(api: GridApi, columns: Map<string, Column>): State {
   });
   if (sorts.length > 0) state.sorting = sorts;
 
-  if (pivoting.active) {
-    const model = pivoting.model;
-    state.pivoting = {
-      columns: model.columns
-        .filter((c) => !c.hidden)
-        .map((c) => ({ column: c.field, direction: c.sort ?? 'asc' })),
-      rows: model.rows.filter((r) => !r.hidden).map((r) => r.field),
-      values: model.values.flatMap((v) =>
-        !v.hidden && isFunction(v.aggFunc) ? [{ [v.field]: v.aggFunc }] : [],
-      ),
-    };
+  if (pivoting.model) {
+    state.pivoting = pivoting.model;
     return state;
   }
   if (grouping.length > 0) state.grouping = grouping.map((column) => ({ column }));
-  const functions = Object.entries(aggregation.model).flatMap(([field, fn]) =>
+  const functions = Object.entries(aggregation).flatMap(([field, fn]) =>
     isFunction(fn) ? [[field, fn] as const] : [],
   );
   if (functions.length > 0) state.aggregation = Object.fromEntries(functions);
   return state;
+}
+
+function readPivot(model: GridApi['state']['pivoting']['model']) {
+  return {
+    columns: model.columns
+      .filter((c) => !c.hidden)
+      .map((c) => ({ column: c.field, direction: c.sort ?? ('asc' as const) })),
+    rows: model.rows.filter((r) => !r.hidden).map((r) => r.field),
+    values: model.values.flatMap((v) =>
+      !v.hidden && isFunction(v.aggFunc) ? [{ [v.field]: v.aggFunc }] : [],
+    ),
+  };
 }
 
 function switchedOff(on: Switches): GridFeature[] {
@@ -137,13 +167,16 @@ function switchedOff(on: Switches): GridFeature[] {
   return off;
 }
 
-/** What the grid allows and shows, leaving out everything at its default. */
-export function readSnapshot(api: GridApi, on: Switches | undefined): GridSnapshot {
+/**
+ * What the grid allows and shows, leaving out everything at its default and whatever cannot be
+ * read (reported). Only the columns are required: without them there is nothing to describe.
+ */
+export function readSnapshot(api: GridApi, on: Switches | undefined, report: Report): GridSnapshot {
   const disabled: GridFeature[] = [];
   // Settings the helper could not read are left out rather than guessed; the grid itself still
-  // ignores the parts of an answer for features it has switched off.
+  // ignores the parts of an answer for features it has switched off, and a chart without one.
   if (on) disabled.push(...switchedOff(on));
-  if (!api.state.chartsIntegration.activeChartId) disabled.push('charts');
+  if (readActiveChart(api, report) === '') disabled.push('charts');
 
   const all = api.getAllColumns().filter((c) => !isGenerated(c.field) && c.field.length <= 255);
   const columns: NonNullable<GridSnapshot['columns']> = {};
@@ -151,12 +184,13 @@ export function readSnapshot(api: GridApi, on: Switches | undefined): GridSnapsh
     const limits = readLimits(column);
     if (Object.keys(limits).length > 0) columns[column.field] = limits;
   }
-  const state = readState(api, new Map(all.map((c) => [c.field, c])));
+  const state = readState(api, new Map(all.map((c) => [c.field, c])), report);
 
   const snapshot: GridSnapshot = {};
   if (disabled.length > 0) snapshot.disabled = disabled;
   if (Object.keys(columns).length > 0) snapshot.columns = columns;
-  // Always sent, even when empty: the server takes it over the conversation's last answer.
-  snapshot.state = state;
+  // Sent even when empty: the server takes it over the conversation's last answer. Left out only
+  // when it cannot be read, so the server keeps the conversation's last answer instead.
+  if (state) snapshot.state = state;
   return snapshot;
 }

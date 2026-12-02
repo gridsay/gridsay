@@ -527,8 +527,9 @@ describe('a grid whose private props the helper cannot read', () => {
     grid.grid.ids = ['a', 'b', 'c'];
     const onPrompt = resolver({ apiRef: { current: strip(grid.api) } });
     for (const question of ['one', 'two', 'three']) {
-      // The answer reaches the grid as the server sent it: select and sorting are the grid's to apply.
-      await expect(onPrompt(question, '[]')).resolves.toEqual(data);
+      // Sorting goes to the grid as the server sent it; selecting is skipped, not passed on: the
+      // grid's own selection throws for more rows than its filters leave.
+      await expect(onPrompt(question, '[]')).resolves.toEqual({ ...data, select: -1 });
     }
     await ticks();
     expect(sent).toHaveLength(3);
@@ -539,7 +540,71 @@ describe('a grid whose private props the helper cannot read', () => {
       'this version of MUI X Data Grid Premium has not been tested with this version of the helper, which is tested with @mui/x-data-grid-premium 9.18.0',
     );
     expect(String(warn.mock.calls[0]?.[0])).toContain(
-      "skips its own steps that depend on them (moving a grouped column's sort to the grouping column, selecting the top rows itself, keeping a chart's aggregation)",
+      "skips its own steps that depend on it (for the grid's settings: moving a grouped column's sort to the grouping column, selecting the top rows, keeping a chart's aggregation)",
+    );
+    warn.mockRestore();
+    fetch.mockRestore();
+  });
+
+  test.each([
+    ['state.pivoting', 'pivoting'],
+    ['state.chartsIntegration', 'chartsIntegration'],
+    ['state.filter', 'filter'],
+    ['state.sorting', 'sorting'],
+    ['state.rowGrouping', 'rowGrouping'],
+    ['state.aggregation', 'aggregation'],
+  ] as const)(
+    'a grid where %s cannot be read: one warning, the rest is sent',
+    async (name, key) => {
+      const fetch = mockFetch();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const grid = fakeGrid();
+      grid.grid.columns = [{ field: 'country', sortable: false }];
+      Object.defineProperty(grid.api.state, key, {
+        get() {
+          throw new TypeError('moved');
+        },
+      });
+      const onPrompt = resolver({ apiRef: { current: grid.api } });
+      await expect(onPrompt('one', '[]')).resolves.toMatchObject({ conversationId: 'c1' });
+      await expect(onPrompt('two', '[]')).resolves.toMatchObject({ conversationId: 'c1' });
+      expect(sent).toHaveLength(2);
+      const snapshot = bodyOf().grid;
+      expect(snapshot?.columns).toEqual({ country: { sortable: false } });
+      if (key === 'chartsIntegration') {
+        expect(snapshot?.disabled).toBeUndefined();
+        expect(snapshot?.state).toEqual({});
+      } else {
+        // Part of the view unreadable: the whole view is left out rather than sent half empty.
+        expect(snapshot?.disabled).toEqual(['charts']);
+        expect(snapshot?.state).toBeUndefined();
+      }
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toContain(
+        `could not read part of the grid (${name})`,
+      );
+      warn.mockRestore();
+      fetch.mockRestore();
+    },
+  );
+
+  test('a data source whose loading state cannot be read: no selection, one warning', async () => {
+    const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    reply = () => json({ ok: true, data: answer({ select: 2 }) });
+    const grid = fakeGrid({ dataSource: {} });
+    grid.grid.ids = ['a', 'b', 'c'];
+    Object.defineProperty(grid.api.state, 'rows', {
+      get() {
+        throw new TypeError('moved');
+      },
+    });
+    await resolver({ apiRef: { current: grid.api } })('q', '[]');
+    await ticks();
+    expect(grid.grid.selected).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain(
+      'could not read part of the grid (state.rows)',
     );
     warn.mockRestore();
     fetch.mockRestore();
@@ -591,6 +656,38 @@ describe('a grid unmounted while a question is out', () => {
     await ticks();
     expect(grid.grid.pivotChanges).toEqual([]);
     expect(grid.grid.selected).toBeUndefined();
+    fetch.mockRestore();
+  });
+
+  test("a new grid's question neither waits for the old grid's reply nor joins its conversation", async () => {
+    const fetch = mockFetch();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    reply = async (index) => {
+      if (index === 0) await gate;
+      return json({ ok: true, data: answer({ select: 2, conversationId: `conv-${index}` }) });
+    };
+    const old = fakeGrid();
+    old.grid.ids = ['a', 'b', 'c'];
+    const apiRef: { current: GridApi | null } = { current: old.api };
+    const onPrompt = resolver({ apiRef });
+    const first = onPrompt('one', '[]');
+    await ticks();
+    // The old grid unmounts with its question out, and a new one mounts on the same apiRef.
+    const replacement = fakeGrid();
+    replacement.grid.ids = ['x', 'y', 'z'];
+    apiRef.current = replacement.api;
+    await expect(onPrompt('two', '[]')).resolves.toMatchObject({ conversationId: 'conv-1' });
+    expect(sent).toHaveLength(2);
+    expect(bodyOf(1).conversationId).toBeUndefined();
+    release();
+    await expect(first).resolves.toMatchObject({ conversationId: 'conv-0' });
+    await ticks();
+    // The old reply touches neither grid.
+    expect(old.grid.selected).toBeUndefined();
+    expect(replacement.grid.selected).toEqual(['x', 'y']);
     fetch.mockRestore();
   });
 

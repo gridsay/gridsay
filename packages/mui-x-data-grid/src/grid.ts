@@ -111,12 +111,33 @@ export function readSwitches(api: object): { on: Switches | undefined; missing: 
   return { on, missing };
 }
 
-/** Printed once per resolver when the grid's settings are not where the tested release keeps them. */
-export const untestedGrid = (missing: string[]) =>
+/** Called with the name of each part of the grid the helper could not read. */
+export type Report = (name: string) => void;
+
+/** Reads one optional part of the grid; when that throws, reports it and gives undefined. */
+export function attempt<T>(report: Report, name: string, read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    report(name);
+    return undefined;
+  }
+}
+
+/** The active chart's id, `''` for none, or undefined when it cannot be read. */
+export const readActiveChart = (api: GridApi, report: Report) =>
+  attempt(report, 'state.chartsIntegration', () => {
+    const id = api.state.chartsIntegration.activeChartId;
+    if (typeof id !== 'string') throw new TypeError('activeChartId');
+    return id;
+  });
+
+/** Printed once per resolver when part of the grid is not where the tested release keeps it. */
+export const untestedGrid = (unread: string[]) =>
   `@gridsay/mui-x-data-grid: this version of MUI X Data Grid Premium has not been tested with this version of the helper, which is tested with ${TESTED_GRID}. ` +
-  `It could not read the grid's settings (${missing.join(', ')}), so it does not guess them: until a helper release names your grid version as tested, ` +
-  `it skips its own steps that depend on them (moving a grouped column's sort to the grouping column, selecting the top rows itself, keeping a chart's aggregation) ` +
-  `and does not tell the server which features you switched off. Questions still go ahead, and the grid applies each answer as it does by default.`;
+  `It could not read part of the grid (${unread.join(', ')}), so it does not guess it: until a helper release names your grid version as tested, ` +
+  `it leaves that part out of what it sends and skips its own steps that depend on it (for the grid's settings: moving a grouped column's sort to the grouping column, selecting the top rows, keeping a chart's aggregation). ` +
+  `Questions still go ahead, and the grid applies each answer as it does by default.`;
 
 /** False once `apiRef` no longer points at the grid the question was asked on: it is left alone. */
 export type Mounted = () => boolean;
@@ -200,26 +221,28 @@ export async function adapt(
   data: PromptData,
   mounted: Mounted,
   on: Switches | undefined,
+  report: Report,
 ) {
   const pivots = (on ? on.pivoting : true) && 'columns' in data.pivoting;
   // Leaving pivot mode restores the pre-pivot state in an effect on the next render, after the
   // grid has applied the answer. Leave first; the effect resets the rows just before restoring.
   // Pivot mode can only be on when pivoting is, so this step needs none of the grid's settings.
-  if (!pivots && api.state.pivoting.active && mounted()) {
+  const pivotActive = attempt(report, 'state.pivoting', () => api.state.pivoting.active);
+  if (!pivots && pivotActive === true && mounted()) {
     const restored = rowsSet(api, 1_000, mounted);
     api.setPivotActive(false);
     await restored;
     await tick();
   }
-  // Without the grid's settings, the steps that depend on them are skipped, not guessed.
-  if (!on) return { response: data, applied: Promise.resolve() };
+  // Without the grid's settings, the steps that depend on them are skipped, not guessed. The grid
+  // is not asked to select either: it would throw for more rows than its filters leave.
+  if (!on) return { response: { ...data, select: -1 }, applied: Promise.resolve() };
   const response: PromptData = { ...data, select: -1 };
   if (on.grouping && !pivots && !on.dataSource && data.grouping.length > 0) {
     response.sorting = sortGroups(data, on.multipleGroupingColumns);
   }
   const top = on.selection && data.select > 0 ? data.select : 0;
-  const charted =
-    data.chart && !pivots && on.aggregation && api.state.chartsIntegration.activeChartId;
+  const charted = data.chart && !pivots && on.aggregation && readActiveChart(api, report);
 
   const applied = (async () => {
     const kept = charted ? keepAggregation(api, data.aggregation, mounted) : undefined;
@@ -227,12 +250,15 @@ export async function adapt(
     if (top > 0 && mounted()) {
       if (on.dataSource) {
         await tick();
-        if (mounted() && api.state.rows.loading) {
+        const loading = attempt(report, 'state.rows', () => api.state.rows.loading);
+        // Unknown whether rows are loading: selecting now could pick the old page, so skip it.
+        if (loading === undefined) return;
+        if (mounted() && loading) {
           await rowsSet(api, 15_000, mounted);
           await tick();
         }
       }
-      if (mounted()) selectTop(api, top);
+      if (mounted()) attempt(report, 'row selection', () => selectTop(api, top));
     }
     await kept;
   })();

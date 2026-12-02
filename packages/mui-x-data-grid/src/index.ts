@@ -48,17 +48,28 @@ export type PromptResolverOptions = {
 export function createPromptResolver(options: PromptResolverOptions): PromptResolver {
   const { url, apiRef } = options;
   const promptOptions = promptOptionsOf(options);
+  // One warning per resolver, for every part of the grid it could not read.
   let warned = false;
+  const warn = (unread: string[]) => {
+    if (warned || unread.length === 0) return;
+    warned = true;
+    console.warn(untestedGrid(unread));
+  };
+  const report = (name: string) => warn([name]);
 
-  async function send(query: string, context: string, conversationId: string | undefined) {
-    const api = apiRef?.current ?? null;
+  async function send(
+    query: string,
+    context: string,
+    conversationId: string | undefined,
+    api: GridApi | null,
+  ) {
     const body: PromptRequest = { context, query, conversationId, options: promptOptions };
     const switches = api ? readSwitches(api) : undefined;
-    if (switches && !switches.on && !warned) {
-      warned = true;
-      console.warn(untestedGrid(switches.missing));
+    if (api && switches) {
+      const unread = [...switches.missing];
+      body.grid = readSnapshot(api, switches.on, (name) => unread.push(name));
+      warn(unread);
     }
-    if (api) body.grid = readSnapshot(api, switches?.on);
     const init = {
       method: 'POST',
       headers: await requestHeaders(options),
@@ -72,14 +83,16 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     }
     const data = await readResponse(response);
     // Unmounted, or replaced, while the question was out: the helper no longer touches that grid.
-    return finish(api, data, () => apiRef?.current === api, switches?.on);
+    return finish(api, data, () => apiRef?.current === api, switches?.on, report);
   }
 
   // The grid shows a rejection's message as it is: what the page throws must not reach users.
-  return oneAtATime((query, context, conversationId) =>
-    send(query, context, conversationId).catch((cause: unknown) => {
-      if (cause instanceof GridsayError) throw cause;
-      throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
-    }),
+  return oneAtATime(
+    (query, context, conversationId, api) =>
+      send(query, context, conversationId, api).catch((cause: unknown) => {
+        if (cause instanceof GridsayError) throw cause;
+        throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
+      }),
+    () => apiRef?.current ?? null,
   );
 }
