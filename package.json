@@ -1,0 +1,33 @@
+{
+  "name": "gridsay-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.3",
+  "engines": {
+    "node": ">=22.18.0",
+    "pnpm": ">=10.34.3 <11"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "check:package": "turbo run check:package",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "check": "pnpm lint && turbo run typecheck test build check:package",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
+    "release": "turbo run build check:package --filter=./packages/* && changeset publish"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.5",
+    "@biomejs/biome": "2.6.9",
+    "@changesets/cli": "3.1.0",
+    "@types/node": "26.6.11",
+    "publint": "0.3.25",
+    "tsdown": "0.23.8",
+    "turbo": "2.11.13",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

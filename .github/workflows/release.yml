@@ -1,0 +1,36 @@
+# Publishes the packages whose versions changed to npm, with provenance.
+# Not enabled yet: it runs only when the repository variable RELEASE_ENABLED is "true", which the
+# owner sets once the npm organisation and trusted publishing are configured. See CONTRIBUTING.md.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: vars.RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      # npm trusted publishing (OIDC): no token. Publishes only versions not yet on npm, then tags them.
+      - run: pnpm changeset publish
+      - run: git push --follow-tags
