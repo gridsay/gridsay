@@ -1,21 +1,69 @@
 # @gridsay/tanstack-table
 
-The Gridsay assistant for TanStack Table v9: your users ask in plain words, and the table filters,
-sorts, groups or selects the top rows. It describes your table to the server, posts the question,
-and applies the answer to the table, all of it or none of it; `@gridsay/tanstack-table/react` adds
-a hook with the pending state and the last error.
+Your users ask a TanStack Table in plain words: "orders over 500 from Germany, newest first". The helper describes your table to Gridsay, sends the question, and applies the answer to the table: filters, sorting, grouping, or the top rows selected. All of the answer, or none of it, unless `reset()` comes while it is being applied. Where this stands: [gridsay.com/features#status](https://gridsay.com/features#status). More: [gridsay.com/product/tanstack-table](https://gridsay.com/product/tanstack-table) and [gridsay.com/docs/tanstack-table](https://gridsay.com/docs/tanstack-table).
+
+TanStack Table is headless, and so is this package: it ships no interface. You bring the input box (step 4).
+
+## Before you start
+
+- **TanStack Table v9 only.** The peer range is `@tanstack/table-core` `^9.3.1`, and 9.3.1 is the version the tests run on. v8 is not supported, nor are Material React Table and Mantine React Table, which are built on v8.
+- **React first.** The hook in `@gridsay/tanstack-table/react` needs React 18 or later. The core entry, `@gridsay/tanstack-table`, works with any v9 adapter, tested with React only.
+- **A Gridsay secret key.** Create one in the Gridsay console, under Keys. It stays on your server.
+
+## From nothing to a first answer
+
+### 1. Install
 
 ```sh
 npm install @gridsay/tanstack-table @tanstack/react-table@^9.3.1
 ```
 
-Works with **TanStack Table v9** (9.3.1 or later). It does not support v8, nor Material React
-Table or Mantine React Table, which are built on v8. Peer dependencies: `@tanstack/table-core`
-(installed with `@tanstack/react-table`) and, for the hook, `react` 18 or later.
+### 2. Add your key
 
-## Usage
+In `.env.local`, never in the browser:
+
+```env
+GRIDSAY_SECRET_KEY=your-secret-key
+```
+
+### 3. Add a server route
+
+The route adds your secret key and refuses callers who are not signed in. Anyone who can reach it spends your credits, so keep the check. This one is for Next.js, at `app/api/tanstack-table/route.ts`; any server can do the same.
+
+```ts
+// Replace with your app's own sign-in check, such as a session cookie. As written it refuses everyone.
+const isSignedIn = async (_request: Request) => false;
+
+export async function POST(request: Request) {
+  if (!(await isSignedIn(request))) {
+    return Response.json(
+      { ok: false, code: 'unauthenticated_user', message: 'Sign in to use the assistant.' },
+      { status: 401 },
+    );
+  }
+  const response = await fetch('https://api.gridsay.com/api/v1/datagrid/prompt', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': process.env.GRIDSAY_SECRET_KEY ?? '' },
+    body: await request.text(),
+    redirect: 'error', // never send the key on to a redirect target
+  });
+  return new Response(response.body, { status: response.status, headers: { 'content-type': 'application/json' } });
+}
+```
+
+To try it on your own machine, let the route through only in development, as the example's `authorize.ts` does. Put your real check back before you deploy.
+
+```ts
+const isSignedIn = async (_request: Request) => process.env.NODE_ENV === 'development';
+```
+
+### 4. Set up the table, the hook and an input
+
+Register the features the assistant may change, put `assistantColumn` on the columns, and call the hook. The input is yours: this one is a form with a text box.
 
 ```tsx
+'use client';
+
 import {
   assistantColumn,
   assistantGroupedRowModel,
@@ -25,30 +73,40 @@ import {
   columnFilteringFeature,
   columnGroupingFeature,
   createColumnHelper,
+  createExpandedRowModel,
   createFilteredRowModel,
   createSortedRowModel,
+  rowExpandingFeature,
   rowSelectionFeature,
   rowSortingFeature,
   tableFeatures,
   useTable,
 } from '@tanstack/react-table';
+import { useState } from 'react';
 
+// The assistant changes only what you register here.
 const features = tableFeatures({
   columnFilteringFeature,
   filteredRowModel: createFilteredRowModel(),
   rowSortingFeature,
   sortedRowModel: createSortedRowModel(),
   columnGroupingFeature,
-  groupedRowModel: assistantGroupedRowModel(), // in place of createGroupedRowModel(), if you group
+  groupedRowModel: assistantGroupedRowModel(), // in place of createGroupedRowModel()
+  rowExpandingFeature,
+  expandedRowModel: createExpandedRowModel(),
   rowSelectionFeature,
 });
 
-type Order = { customer: string; country: string; total: number; placedAt: Date };
+type Order = { customer: string; country: string; status: string; total: number; placedAt: Date };
 
 const columnHelper = createColumnHelper<typeof features, Order>();
 const columns = columnHelper.columns([
   columnHelper.accessor('customer', { header: 'Customer' }),
   columnHelper.accessor('country', { header: 'Country' }),
+  columnHelper.accessor('status', {
+    header: 'Status',
+    meta: { assistant: { type: 'singleSelect', options: ['open', 'paid', 'refunded'] } },
+  }),
   columnHelper.accessor('total', {
     header: 'Total',
     meta: { assistant: { description: 'Order total in euros' } },
@@ -61,90 +119,201 @@ export function Orders({ data }: { data: Order[] }) {
     features,
     columns,
     data,
-    defaultColumn: assistantColumn, // the one line the assistant needs to filter and sort
+    defaultColumn: assistantColumn, // the line that lets the assistant filter and sort
+    initialState: { expanded: true }, // groups the assistant makes show their rows...
+    autoResetExpanded: false, // ...and stay open after the next answer
   });
-  const { ask, undo, canUndo, pending, error } = useTableAssistant(table, {
-    url: '/api/tanstack-table',
-  });
-  // ask('orders over 500 from Germany, newest first') resolves true, or false with `error` set.
+  const { ask, undo, canUndo, pending, error } = useTableAssistant(table, { url: '/api/tanstack-table' });
+  const [question, setQuestion] = useState('');
+
   return (
     <>
-      <button type="button" disabled={pending} onClick={() => ask('orders from Germany')}>
-        Ask
-      </button>
-      <button type="button" disabled={pending || !canUndo} onClick={() => undo()}>
-        Undo
-      </button>
-      {error ? <p role="alert">{error}</p> : null}
-      {/* Render table.getRowModel().rows here, as you do today. */}
+      <form
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (await ask(question)) setQuestion('');
+        }}
+      >
+        <input
+          aria-label="Ask about the orders"
+          value={question}
+          onChange={(event) => setQuestion(event.target.value)}
+          readOnly={pending}
+          placeholder="Orders over 500 from Germany, newest first"
+        />
+        <button type="submit" disabled={pending || !question.trim()}>
+          Ask
+        </button>
+        <button type="button" disabled={pending || !canUndo} onClick={() => undo()}>
+          Undo
+        </button>
+      </form>
+      {error ? <p role="alert">{error.message}</p> : null}
+      <table>
+        <thead>
+          {table.getHeaderGroups().map((headerGroup) => (
+            <tr key={headerGroup.id}>
+              {headerGroup.headers.map((header) => (
+                <th key={header.id}>
+                  <table.FlexRender header={header} />
+                </th>
+              ))}
+            </tr>
+          ))}
+        </thead>
+        <tbody>
+          {table.getRowModel().rows.map((row) =>
+            row.getIsGrouped() ? (
+              <tr key={row.id}>
+                <th colSpan={columns.length}>
+                  {String(row.groupingValue)} ({row.getLeafRows().length})
+                </th>
+              </tr>
+            ) : (
+              <tr key={row.id} className={row.getIsSelected() ? 'selected' : undefined}>
+                {row.getAllCells().map((cell) => (
+                  <td key={cell.id}>
+                    <table.FlexRender cell={cell} />
+                  </td>
+                ))}
+              </tr>
+            ),
+          )}
+        </tbody>
+      </table>
     </>
   );
 }
 ```
 
-`/api/tanstack-table` is your server route that adds your secret key and forwards the body to
-`https://api.gridsay.com/api/v1/datagrid/prompt`. Full walkthrough:
-[gridsay.com/docs/tanstack-table](https://gridsay.com/docs/tanstack-table).
+### 5. Ask
 
-The hook returns `ask: (question: string) => Promise<boolean>`, `undo: () => boolean`,
-`canUndo: boolean`, `pending: boolean` and `error: string | null`. Use `pending || !canUndo` to
-disable an Undo button. A successful undo clears `error`; an undo with nothing to restore does not.
+Run your app and type "Orders over 500 from Germany, newest first". The table filters and sorts, and `ask` resolves `true`. Each answer's conversation goes with the next question, so a follow-up such as "only the ones over 1000" builds on the last answer. Undo puts back what the last answer changed.
 
-Without React, `createTableAssistant(table, options)` from `@gridsay/tanstack-table` returns `ask`,
-which resolves when the answer is on the table and rejects with a sentence for the user, `undo`,
-and a read-only `canUndo` getter. Read `assistant.canUndo` when needed rather than destructuring
-it once. The options are `url`, `headers`, `publishableKey`, `getToken`, `additionalContext`,
-`privateMode` and `referenceId`, as in `@gridsay/mui-x-data-grid`.
+### 6. See a refusal
+
+Ask "make a chart of orders by country". The assistant cannot chart, so it declines: the table is unchanged, `ask` resolves `false`, and `error` holds a `GridsayError`: its `message` is the assistant's own sentence, which you can show your user, and the rest is for you: status 422, code `query_not_understood`.
+
+```ts
+import { CANNOT_APPLY_CODE, type GridsayError } from '@gridsay/tanstack-table/react';
+
+// `error` is what `useTableAssistant` returns when a question failed.
+export function report(error: GridsayError) {
+  console.warn(error.status, error.code, error.retryAfter, error.detail);
+  if (error.code === CANNOT_APPLY_CODE) console.warn('Not applied:', error.detail);
+}
+```
+
+A caller your route turns away gets status 401, code `unauthenticated_user` and "Sign in to use the assistant."
+
+## The hook
+
+`useTableAssistant(table, options)` returns:
+
+- `ask(question)`: resolves `true` when the answer is on the table, `false` when it is not. Then `error` says why, except after `reset()`.
+- `undo()`: puts back what the last answer changed and returns `true`. It does nothing and returns `false` when there is nothing to undo, or while a question is pending. It undoes one answer; it does not stack.
+- `reset()`: starts a new conversation. The next question does not build on earlier ones, `undo` forgets, and the table stays as it is. It does not cancel a request already sent: Gridsay may still answer it, and charge for it. A question still waiting for its answer changes nothing on the table afterwards.
+- `canUndo`: true after an applied answer; a refusal leaves it as it was. It is `false` while a question is pending.
+- `pending`: true while a question is being answered.
+- `error`: why the last question was not answered, as a `GridsayError`, or `null`. Show `error.message` to your user; read `code`, `status`, `retryAfter` and `detail` to tell failures apart.
+
+`error` clears when the next `ask` starts, when an `undo` puts something back, and on `reset()`. The conversation lasts as long as the component stays mounted.
+
+Without React, `createTableAssistant(table, options)` from `@gridsay/tanstack-table` returns `ask`, `undo`, `reset` and a read-only `canUndo`. Read `assistant.canUndo` when you need it rather than destructuring it once. `ask` rejects with a `GridsayError`; after `reset()` a question still waiting rejects with code `reset`.
+
+```js
+import { createTableAssistant, GridsayError } from '@gridsay/tanstack-table';
+
+// `table` is the table your adapter made, with the features and columns of step 4.
+const assistant = createTableAssistant(table, { url: '/api/tanstack-table' });
+
+try {
+  await assistant.ask('orders over 500 from Germany, newest first');
+} catch (error) {
+  if (!(error instanceof GridsayError)) throw error;
+  console.warn(error.code, error.message); // show error.message to your user
+}
+assistant.undo(); // false when there is nothing to undo, or while a question is pending
+```
+
+## Options
+
+| Option | Meaning |
+|---|---|
+| `url` | Required. Where the question is posted: your route. To call Gridsay from the browser with a publishable key, use `https://api.gridsay.com/api/v1/datagrid/prompt`; the key needs your site's origin and a way to identify end users, both set in the console. |
+| `headers` | Extra request headers, or a function that returns them. |
+| `publishableKey`, `getToken` | For calling Gridsay from the browser. `publishableKey` is sent as `x-api-key`; `getToken` returns the signed-in user's token, sent as a bearer token. It may return `null` or `undefined`, and may be sync or async, so an auth library's `getToken` can be passed directly. |
+| `additionalContext` | Extra text for the assistant about your table. |
+| `privateMode` | Sent to Gridsay as `options.privateMode`. |
+| `referenceId` | Your id for the end user. |
 
 ## Errors
 
-`ask` from `createTableAssistant` rejects with a `GridsayError`: show its `message` to your user,
-and read its `code` (such as `quota_exceeded` or `rate_limited`), `status`, `retryAfter` and
-`detail` to see why. The hook's `error` is that message.
+Show `error.message` to your user. Everything else on a `GridsayError` is for you: `code`, `status` when a response arrived, `retryAfter`, `detail`, and `cause`. **Compare codes, never messages**: the messages may change. Each helper code is an exported constant, such as `CANNOT_APPLY_CODE` and `RESET_CODE`.
 
-## How it behaves
+What Gridsay answers, with `status` and `code`:
 
-- **Filters keep the rows the MUI X Data Grid keeps** for the same answer: every operator, AND
-  and OR, empty cells, letter case and accents, dates to the day or the minute.
-- **Rows sort as on the grid** for the same answer: empty cells first, numbers stored as text as
-  numbers, letter case and accents, dates by their time, ties in the order of the data. So "the
-  top five" are the same five rows.
-- **`assistantColumn` is `filterFn: assistantFilter`, `sortFn: assistantSort` and
-  `sortUndefined: false`.** Set it as `defaultColumn` or spread it into a column. A column with its
-  own filter or sort function keeps it, and the assistant treats it as not filterable or not
-  sortable. If no column has the filter function, the assistant says filtering is off, and the
-  console says which line to add.
-- **Groups form as on the grid with `assistantGroupedRowModel()`:** a row with no value for a
-  grouping column skips that level, groups keep the order of the whole data whatever the filter,
-  and rows come before groups. With TanStack's own grouped row model the assistant does not group.
-- **What an answer changes:** filters, sorting, grouping, and selecting the first rows, each only
-  when its feature is registered. Registered row models are needed for filtering (always on the
-  client) and for grouping or sorting unless they are manual. Aggregation, pivoting and charts are
-  never changed; the table tells the server they are off, so a question that needs a total gets a
-  sentence back.
-- **Column types** (`string`, `number`, `date`, `dateTime`, `boolean`, `singleSelect`) are read
-  from the values: all numbers, all booleans, all dates (`date` when every one is at midnight), or
-  ISO date strings; anything else is `string`. A type in `meta.assistant.type` wins. A
-  `singleSelect` needs its options in `meta.assistant.options`.
-- **Column meta:** `meta: { assistant: { type, description, options, examples } }`, all optional.
-  `examples` are sent only when you set them: a list, or `true` for up to five values from the rows.
-- **The answer replaces the filters**, including your search box (the global filter). A table that
-  does not take the answer, for example because its state is controlled and the owner ignores the
-  change, is put back and `ask` rejects.
-- **`undo` puts back filters, sorting, grouping and selection**, then the page and the open groups.
-  It keeps one answer, not a stack: `canUndo` starts false, becomes true after an applied answer,
-  stays unchanged by a refusal, and becomes false after undo.
+| Error | Cause | Fix |
+|---|---|---|
+| 400 `invalid_request` | Gridsay could not read the request. `detail` names the field. | Forward the body unchanged from your route. |
+| 401 `unauthenticated_user` | Not signed in, whoever noticed. Your route turned the caller away (a 401 with no code of its own), `getToken` gave nothing (`null`, `undefined` or an empty string) or threw (then there is no `status`, and nothing was sent), or Gridsay did not accept the end user's token. | Sign the user in, or return their token from `getToken`. |
+| 413 `context_too_large` | The question, the columns and the table's state are more than the assistant accepts. `detail` says which limit. | Send fewer columns, shorter descriptions, fewer `examples` or fewer `singleSelect` options. Not charged. |
+| 422 `query_not_understood` | The assistant declined the question, for example a total, a pivot, a chart or something the table does not allow. `message` is its own sentence, and the table is unchanged. | Show the message; the user rewords. Charged. |
+| 429 `rate_limited` | A limit on your key or your user was reached, or the assistant is busy. | Wait `retryAfter` seconds when it is set, then ask again. Not charged. |
+| 502 or 503 `upstream_unavailable` | The model service failed or its answer was unusable (502), or the service could not take the question (503). | Ask again. If one question keeps failing, reword it. Not charged. |
 
-## Status
+Gridsay also answers 401 `invalid_api_key` for a key it does not accept, 402 for a plan that cannot cover the question, and 403 for a site the key does not allow or a publishable key with no sign-in method set up; `detail` says what to change.
 
-0.1.0, the first public release. TanStack Table questions are served today through the same
-endpoint as the MUI X Data Grid. The API may change before 1.0. ESM only.
+What the helper itself reports, with no request to blame:
 
-Example: [`examples/tanstack-table`](https://github.com/gridsay/gridsay/tree/main/examples/tanstack-table).
+| `code` | When | Fix |
+|---|---|---|
+| `unexpected_error` | Something in your page threw: your `headers` function, or the table while it was being read (an accessor function with no `id` and no string header, say). `cause` holds it. A table that throws while taking the answer is `cannot_apply` instead, with the detail `state: the table threw on the answer`. | Fix what `cause` shows. |
+| `connection_failed` | The request did not complete: no network, or the connection broke while the answer was read. | Ask again. |
+| `not_json` | Your route answered with something that is not JSON, often because its path does not exist. `status` says which. | Check `url` and the route. |
+| `invalid_answer` | The response was not an answer the helper can read. | Return Gridsay's body and status from your route as they came. |
+| `cannot_apply` | The answer could not be applied to the table, so nothing changed. `detail` names what, such as `sorting: no column "total"`. | Check the column ids and the features you registered. Do not show `detail` to users. |
+| `reset` | `reset()` was called while the question was waiting. The hook ignores it. | Nothing: no answer is wanted. |
 
-Not affiliated with or endorsed by MUI or AG Grid. MUI and AG Grid are trademarks of their
-respective owners.
+A question the assistant declines (422) is charged. A question Gridsay fails to answer (413, 429, 502) is not. An answer the helper cannot apply (`cannot_apply`) was already answered by Gridsay, so it is charged like any answer.
+
+## What an answer changes
+
+An answer sets filters, sorting, grouping, and the selection of the first rows, each only when you registered what it needs:
+
+| Answer | Needs on the table |
+|---|---|
+| Filters | `columnFilteringFeature` and `filteredRowModel`, and not `manualFiltering` |
+| Sorting | `rowSortingFeature` and `sortedRowModel`, or `manualSorting` |
+| Grouping | `columnGroupingFeature` and `assistantGroupedRowModel()`, or `manualGrouping` |
+| Top rows selected | `rowSelectionFeature`, and `enableRowSelection` not `false` |
+
+Whatever is missing is reported to Gridsay as switched off, and a question that needs it gets a sentence back.
+
+It never changes totals, pivots or charts: a question that needs one gets a sentence back. It does not touch column visibility, order, pinning or sizing, or paging. An answer that changes filters, sorting or grouping sends the table to its first page, as TanStack does for any such change; undo puts the page and the open groups back as they were.
+
+- **Filtering runs in the browser.** A table that filters on its server (`manualFiltering`) cannot be filtered by the assistant. With `manualSorting` or `manualGrouping` the assistant sets the sorting or grouping state, and fetching the rows in that order is your code.
+- **An answer is the whole filter.** It replaces the column filters, including any you set by hand, and clears a global filter, such as a search box. Every question sends the table's current sorting and grouping and the filters an earlier answer set, so a header click that sorts is part of the next question.
+- **State you own** (React state passed as `state` with `onSortingChange`, say) must show the answer within one second. Otherwise the table is put back and `ask` rejects with `cannot_apply`.
+- **Top rows** are the first rows of the table in the order shown, inside groups too.
+- **TanStack's own grouped row model** does not group for the assistant; use `assistantGroupedRowModel()`.
+
+## Columns
+
+The assistant sees the columns that have an accessor. Display columns are not sent, and an answer that names one is not applied.
+
+- **An accessor function needs an `id`, or a string `header`** that becomes the id. TanStack itself refuses one with neither.
+- **`assistantColumn`** is `filterFn: assistantFilter`, `sortFn: assistantSort` and `sortUndefined: false`. Set it as `defaultColumn` or spread it into a column. If no column has the filter function, the helper warns once in the browser console.
+- **A column with its own `filterFn` or `sortFn` is left to you**, and so is one with `enableColumnFilter`, `enableSorting` or `enableGrouping` set to `false`. The assistant is told it cannot filter, sort or group by it.
+- **`meta.assistant`** is `{ type, description, options, examples }`, all optional. `type` is `string`, `number`, `date`, `dateTime`, `boolean` or `singleSelect`; without one it is read from the first 100 rows, and anything unclear is `string`. A `singleSelect` needs its `options`: values, or `{ value, label }`. `examples` are sent only when you set them: a list, or `true` for up to five values from the rows.
+- **What is sent**: your question, each column's id, header, type and description, which features are on, and the table's current sorting and grouping and the filters an answer set. Your rows are not sent, apart from the `examples` you ask for and the options you list.
+
+## Versions
+
+Before 1.0 a breaking change raises the minor version.
 
 ## Licence
 
-MIT
+This package is MIT licensed. TanStack Table is MIT-licensed open source by its own maintainers. Gridsay is an independent product, not affiliated with or endorsed by the TanStack Table project.
+
+A runnable example: [examples/tanstack-table](https://github.com/gridsay/gridsay/tree/main/examples/tanstack-table).
