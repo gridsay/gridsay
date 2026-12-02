@@ -15,6 +15,7 @@ import {
 import { storeReactivityBindings } from '@tanstack/table-core/store-reactivity-bindings';
 import { afterEach, beforeEach, describe, expect, type MockInstance, test, vi } from 'vitest';
 import { isAssistantFilterValue } from './filter';
+import * as api from './index';
 import {
   assistantColumn,
   CANNOT_APPLY,
@@ -640,6 +641,41 @@ describe('undo', () => {
     expect(undo()).toBe(false);
   });
 
+  test('does nothing while a question is pending, so it never overwrites a later answer', async () => {
+    const late = held();
+    reply = (index) =>
+      index === 0
+        ? json({ ok: true, data: answer({ sorting: [{ column: 'price', direction: 'asc' }] }) })
+        : late.response;
+    const table = makeTable(DATA, COLUMNS);
+    const assistant = createTableAssistant(table, { url: '/api/prompt' });
+    await assistant.ask('cheapest first');
+    expect(assistant.canUndo).toBe(true);
+
+    const second = assistant.ask('dearest first');
+    expect(assistant.canUndo).toBe(false);
+    expect(assistant.undo()).toBe(false);
+    late.send(
+      json({ ok: true, data: answer({ sorting: [{ column: 'price', direction: 'desc' }] }) }),
+    );
+    await second;
+    expect(assistant.canUndo).toBe(true);
+    await wait();
+    expect(table.store.get().sorting).toEqual([{ id: 'price', desc: true }]);
+  });
+
+  test('is possible again once a pending question is refused', async () => {
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const assistant = createTableAssistant(makeTable(DATA, COLUMNS), { url: '/api/prompt' });
+    await assistant.ask('cheapest first');
+    reply = () => json({ ok: false, message: 'There is no colour column.' }, 422);
+    const refused = rejection(assistant.ask('by colour'));
+    expect(assistant.canUndo).toBe(false);
+    await refused;
+    expect(assistant.canUndo).toBe(true);
+    expect(assistant.undo()).toBe(true);
+  });
+
   test('has nothing to undo before an answer, or after a refused one', async () => {
     reply = () => json({ ok: false, message: 'That column does not exist.' }, 422);
     const { ask, undo } = setup();
@@ -974,6 +1010,62 @@ describe('nothing is written after a reset', () => {
     expect(changes).toBe(1);
   });
 
+  test('a reset while the undo waits for the table stops it before TanStack resets the page', async () => {
+    let sorting: SortingState = [];
+    let pagination = { pageIndex: 0, pageSize: 1 };
+    const log: string[] = [];
+    let after = false;
+    const table = makeTable(DATA, COLUMNS, {
+      state: { sorting, pagination },
+      onSortingChange: (updater) => {
+        setTimeout(() => {
+          sorting = functionalUpdate(updater, sorting);
+          table.setOptions((prev) => ({ ...prev, state: { ...prev.state, sorting } }));
+        }, 50);
+      },
+      onPaginationChange: (updater) => {
+        log.push(after ? 'after reset' : 'before reset');
+        pagination = functionalUpdate(updater, pagination);
+        table.setOptions((prev) => ({ ...prev, state: { ...prev.state, pagination } }));
+      },
+    });
+    table.getRowModel();
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const assistant = createTableAssistant(table, { url: '/api/prompt' });
+    await assistant.ask('cheapest');
+    table.getRowModel();
+    expect(assistant.undo()).toBe(true);
+    await wait(20);
+    // While the undo waits for the sorting, the user turns to page three, then starts afresh.
+    table.setPagination({ pageIndex: 2, pageSize: 1 });
+    after = true;
+    assistant.reset();
+    await wait(150);
+    // Reading the rows after the sorting changed back would send the table to its first page.
+    expect(log).not.toContain('after reset');
+    expect(pagination.pageIndex).toBe(2);
+  });
+
+  test('a reset just after an undo began stops it before it puts the page back', async () => {
+    const table = makeTable(DATA, COLUMNS, {
+      initialState: { pagination: { pageIndex: 1, pageSize: 2 } },
+    });
+    table.getRowModel();
+    const pages = watchPages(table);
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const assistant = createTableAssistant(table, { url: '/api/prompt' });
+    await assistant.ask('cheapest');
+    table.getRowModel();
+    expect(assistant.undo()).toBe(true);
+    // Runs before the undo's last wait ends.
+    setTimeout(() => {
+      pages.resetNow();
+      assistant.reset();
+    }, 0);
+    await wait();
+    expect(pages.log).not.toContain('after reset');
+  });
+
   test('an undo followed at once by a reset writes nothing after it', async () => {
     const table = makeTable(DATA, COLUMNS, {
       initialState: { pagination: { pageIndex: 1, pageSize: 2 } },
@@ -1042,10 +1134,41 @@ describe('every rejection is a GridsayError', () => {
   });
 });
 
-test('local failures carry codes of their own, apart from their messages', () => {
-  expect([RESET_CODE, CANNOT_APPLY_CODE, UNEXPECTED_ERROR_CODE]).toEqual([
-    'reset',
-    'cannot_apply',
-    'unexpected_error',
-  ]);
+// The gateway's codes (`errorCodeSchema` on the server).
+const GATEWAY = [
+  'invalid_request',
+  'invalid_api_key',
+  'origin_not_allowed',
+  'unauthorized',
+  'unauthenticated_user',
+  'forbidden',
+  'not_found',
+  'rate_limited',
+  'quota_exceeded',
+  'billing_limit_exceeded',
+  'query_not_understood',
+  'context_too_large',
+  'upstream_unavailable',
+  'internal_error',
+  'version_conflict',
+  'action_refused',
+];
+
+test("every exported code is lower snake case, and only the sign-in one is the gateway's", () => {
+  const codes = Object.fromEntries(Object.entries(api).filter(([name]) => name.endsWith('_CODE')));
+  expect(codes).toEqual({
+    UNAUTHENTICATED_USER_CODE: 'unauthenticated_user',
+    CONNECTION_FAILED_CODE: 'connection_failed',
+    NOT_JSON_CODE: 'not_json',
+    INVALID_ANSWER_CODE: 'invalid_answer',
+    UNEXPECTED_ERROR_CODE: 'unexpected_error',
+    CANNOT_APPLY_CODE: 'cannot_apply',
+    RESET_CODE: 'reset',
+  });
+  for (const [name, code] of Object.entries(codes)) {
+    expect(code).toMatch(/^[a-z]+(_[a-z]+)*$/);
+    // Shared on purpose: "not signed in" is one code, whether the helper or the gateway finds it.
+    if (name === 'UNAUTHENTICATED_USER_CODE') expect(GATEWAY).toContain(code);
+    else expect(GATEWAY).not.toContain(code);
+  }
 });

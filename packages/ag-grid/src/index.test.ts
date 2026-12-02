@@ -1,5 +1,6 @@
 import type { AgGridPromptData, AgGridPromptRequest } from '@gridsay/core';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import * as api from './index';
 import {
   type AgGridApi,
   type AgGridAssistantOptions,
@@ -17,9 +18,8 @@ import {
   NOT_JSON,
   NOT_JSON_CODE,
   SIGN_IN,
-  SIGN_IN_CODE,
   type StructuredSchemaParams,
-  UNEXPECTED_ERROR_CODE,
+  UNAUTHENTICATED_USER_CODE,
 } from './index';
 
 const SCHEMA = { type: 'object', properties: { sort: { type: 'object' } } };
@@ -347,7 +347,10 @@ describe('authentication', () => {
   ])('asks to sign in, sending nothing, when getToken %s', async (_, getToken) => {
     const fetch = mockFetch();
     const { ask } = setup({ getToken });
-    await expect(ask('q')).rejects.toMatchObject({ message: SIGN_IN, code: SIGN_IN_CODE });
+    await expect(ask('q')).rejects.toMatchObject({
+      message: SIGN_IN,
+      code: UNAUTHENTICATED_USER_CODE,
+    });
     expect(sent).toHaveLength(0);
     fetch.mockRestore();
   });
@@ -711,28 +714,6 @@ describe('undo', () => {
   });
 });
 
-test('local failures carry codes of their own, apart from their messages', () => {
-  expect([
-    SIGN_IN_CODE,
-    CONNECTION_FAILED_CODE,
-    NOT_JSON_CODE,
-    INVALID_ANSWER_CODE,
-    NO_SCHEMA_CODE,
-    NO_STATE_CODE,
-    CANNOT_APPLY_CODE,
-    UNEXPECTED_ERROR_CODE,
-  ]).toEqual([
-    'sign_in',
-    'connection_failed',
-    'not_json',
-    'invalid_answer',
-    'no_schema',
-    'no_state',
-    'cannot_apply',
-    'unexpected_error',
-  ]);
-});
-
 test('a headers function that throws rejects with a GridsayError, never its own text', async () => {
   const fetch = mockFetch();
   const thrown = new Error('session store unavailable');
@@ -748,4 +729,44 @@ test('a headers function that throws rejects with a GridsayError, never its own 
   expect(sent).toHaveLength(0);
   expect(grid.sets).toHaveLength(0);
   fetch.mockRestore();
+});
+
+// The gateway's codes (`errorCodeSchema` on the server).
+const GATEWAY = [
+  'invalid_request',
+  'invalid_api_key',
+  'origin_not_allowed',
+  'unauthorized',
+  'unauthenticated_user',
+  'forbidden',
+  'not_found',
+  'rate_limited',
+  'quota_exceeded',
+  'billing_limit_exceeded',
+  'query_not_understood',
+  'context_too_large',
+  'upstream_unavailable',
+  'internal_error',
+  'version_conflict',
+  'action_refused',
+];
+
+test("every exported code is lower snake case, and only the sign-in one is the gateway's", () => {
+  const codes = Object.fromEntries(Object.entries(api).filter(([name]) => name.endsWith('_CODE')));
+  expect(codes).toEqual({
+    UNAUTHENTICATED_USER_CODE: 'unauthenticated_user',
+    CONNECTION_FAILED_CODE: 'connection_failed',
+    NOT_JSON_CODE: 'not_json',
+    INVALID_ANSWER_CODE: 'invalid_answer',
+    UNEXPECTED_ERROR_CODE: 'unexpected_error',
+    CANNOT_APPLY_CODE: 'cannot_apply',
+    NO_SCHEMA_CODE: 'no_schema',
+    NO_STATE_CODE: 'no_state',
+  });
+  for (const [name, code] of Object.entries(codes)) {
+    expect(code).toMatch(/^[a-z]+(_[a-z]+)*$/);
+    // Shared on purpose: "not signed in" is one code, whether the helper or the gateway finds it.
+    if (name === 'UNAUTHENTICATED_USER_CODE') expect(GATEWAY).toContain(code);
+    else expect(GATEWAY).not.toContain(code);
+  }
 });

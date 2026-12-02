@@ -17,7 +17,10 @@ export type TableAssistantState = {
    * unless `reset()` was called before the answer arrived.
    */
   ask: (question: string) => Promise<boolean>;
-  /** Puts back what the last answer changed. Returns false when there is nothing to undo. */
+  /**
+   * Puts back what the last answer changed. Returns false, doing nothing, when there is nothing to
+   * undo or a question is pending.
+   */
   undo: () => boolean;
   /**
    * Starts a new conversation, forgets what `undo` would put back and clears `error` and `failure`;
@@ -25,7 +28,7 @@ export type TableAssistantState = {
    * its request is not cancelled, so the server may still answer it, and charge for it.
    */
   reset: () => void;
-  /** True when there is an applied answer to undo. A refusal leaves it unchanged. */
+  /** True when there is an applied answer to undo and `pending` is false. */
   canUndo: boolean;
   /** True while a question is being answered. */
   pending: boolean;
