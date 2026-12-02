@@ -1,9 +1,9 @@
-import * as core from '@gridsay/core';
+import * as core from '@gridsay/core/internal';
 import { expect, test, vi } from 'vitest';
 import { createPromptResolver } from './index';
 
-vi.mock('@gridsay/core', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@gridsay/core')>()),
+vi.mock('@gridsay/core/internal', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@gridsay/core/internal')>()),
   requestHeaders: vi.fn(async () => ({ 'x-shared': 'yes' })),
 }));
 

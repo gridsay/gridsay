@@ -159,7 +159,7 @@ importers:
   packages/ag-grid:
     dependencies:
       '@gridsay/core':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../core
 
   packages/core: {}
@@ -167,7 +167,7 @@ importers:
   packages/mui-x-data-grid:
     dependencies:
       '@gridsay/core':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../core
     devDependencies:
       '@emotion/react':
@@ -201,7 +201,7 @@ importers:
   packages/tanstack-table:
     dependencies:
       '@gridsay/core':
-        specifier: workspace:^
+        specifier: workspace:*
         version: link:../core
     devDependencies:
       '@happy-dom/global-registrator':

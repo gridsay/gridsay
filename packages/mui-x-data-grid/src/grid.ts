@@ -1,5 +1,5 @@
 import type { PromptData } from '@gridsay/core';
-import { isRecord } from '@gridsay/core';
+import { isRecord } from '@gridsay/core/internal';
 import type { GridApiPremium, GridRowId, ValueOptions } from '@mui/x-data-grid-premium';
 
 type State = GridApiPremium['state'];

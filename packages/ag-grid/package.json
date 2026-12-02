@@ -37,7 +37,7 @@
     "check:package": "publint --strict && attw --pack . --profile esm-only"
   },
   "dependencies": {
-    "@gridsay/core": "workspace:^"
+    "@gridsay/core": "workspace:*"
   },
   "publishConfig": {
     "access": "public",

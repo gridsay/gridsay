@@ -5,6 +5,7 @@ import {
   type AgGridAssistantOptions,
   CONNECTION_FAILED,
   createAgGridAssistant,
+  GridsayError,
   INVALID_ANSWER,
   NO_SCHEMA,
   NOT_JSON,
@@ -273,6 +274,21 @@ describe('module diagnostics', () => {
 });
 
 describe('errors', () => {
+  test("a GridsayError that keeps the gateway's code and status", async () => {
+    const fetch = mockFetch();
+    reply = () =>
+      json(
+        { ok: false, message: 'Not allowed here.', code: 'origin_not_allowed', statusCode: 403 },
+        403,
+      );
+    const error = await setup()
+      .ask('q')
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({ code: 'origin_not_allowed', status: 403 });
+    fetch.mockRestore();
+  });
+
   test('a failed connection', async () => {
     const fetch = stubFetch(async () => {
       throw new TypeError('Failed to fetch');

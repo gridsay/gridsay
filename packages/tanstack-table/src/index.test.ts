@@ -13,10 +13,12 @@ import {
 } from '@tanstack/table-core';
 import { storeReactivityBindings } from '@tanstack/table-core/store-reactivity-bindings';
 import { afterEach, beforeEach, describe, expect, type MockInstance, test, vi } from 'vitest';
+import { isAssistantFilterValue } from './filter';
 import {
   assistantColumn,
   CONNECTION_FAILED,
   createTableAssistant,
+  GridsayError,
   INVALID_ANSWER,
   NOT_JSON,
   SIGN_IN,
@@ -630,5 +632,46 @@ describe('request', () => {
     await wait();
     reply = () => json({ ok: true, data: { conversationId: 'c1' } });
     await expect(plain.ask('q')).rejects.toThrow(INVALID_ANSWER);
+  });
+
+  test("rejects with a GridsayError that keeps the gateway's code and status", async () => {
+    reply = () =>
+      json(
+        { ok: false, message: 'No questions left.', code: 'quota_exceeded', statusCode: 402 },
+        402,
+      );
+    const { ask } = setup();
+    const error = await ask('q').catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({
+      message: 'No questions left.',
+      code: 'quota_exceeded',
+      status: 402,
+    });
+  });
+});
+
+describe('answer size', () => {
+  const over = { column: 'price', operator: '>', value: 0 };
+
+  test('refuses more filters than the gateway would ever send, and leaves the table alone', async () => {
+    replyWith(answer({ filters: Array.from({ length: 30_000 }, () => over) }));
+    const { ask, table } = setup();
+    await expect(ask('everything')).rejects.toThrow(INVALID_ANSWER);
+    expect(table.atoms.columnFilters.get()).toEqual([]);
+    expect(shown(table)).toEqual(DATA.map((row) => row.id));
+  });
+
+  test('keeps many filters on one column in one entry, in order', async () => {
+    replyWith(answer({ filters: Array.from({ length: 500 }, (_, value) => ({ ...over, value })) }));
+    const { ask, table } = setup();
+    await ask('over 499');
+    const entries = table.atoms.columnFilters.get();
+    expect(entries.map((entry) => entry.id)).toEqual(['price']);
+    const value = entries[0]?.value;
+    expect(isAssistantFilterValue(value) && value.logic).toBe('and');
+    expect(
+      isAssistantFilterValue(value) ? value.filters.map((filter) => filter.value) : [],
+    ).toEqual(Array.from({ length: 500 }, (_, index) => index));
   });
 });

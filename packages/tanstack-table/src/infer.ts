@@ -1,4 +1,4 @@
-import { isRecord } from '@gridsay/core';
+import { isRecord } from '@gridsay/core/internal';
 import { type ColumnType, isColumnType } from './filter';
 import type { TableColumn, TableRow } from './types';
 

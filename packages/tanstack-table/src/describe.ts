@@ -5,7 +5,7 @@ import type {
   GridFeature,
   GridSnapshot,
 } from '@gridsay/core';
-import { isRecord } from '@gridsay/core';
+import { isRecord } from '@gridsay/core/internal';
 import { assistantFilter, type ColumnType, isAssistantFilterValue, OPERATORS } from './filter';
 import { groupsLikeTheGrid } from './group';
 import { columnType, metaOf, sample } from './infer';

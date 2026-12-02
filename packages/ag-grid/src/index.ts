@@ -1,16 +1,21 @@
-import type { AgGridPromptData, AgGridPromptRequest } from '@gridsay/core';
 import {
+  type AgGridPromptData,
+  type AgGridPromptRequest,
   CONNECTION_FAILED,
+  GridsayError,
   INVALID_ANSWER,
-  isRecord,
-  promptOptionsOf,
   type RequestOptions,
-  readEnvelope,
-  requestHeaders,
 } from '@gridsay/core';
+import { isRecord, promptOptionsOf, readEnvelope, requestHeaders } from '@gridsay/core/internal';
 import type { AgGridApi, StructuredSchemaParams } from './types';
 
-export { CONNECTION_FAILED, INVALID_ANSWER, NOT_JSON, SIGN_IN } from '@gridsay/core';
+export {
+  CONNECTION_FAILED,
+  GridsayError,
+  INVALID_ANSWER,
+  NOT_JSON,
+  SIGN_IN,
+} from '@gridsay/core';
 export type { AgGridApi, StructuredSchemaFeature, StructuredSchemaParams } from './types';
 export const NO_SCHEMA =
   "The assistant can't read this grid's schema. Register AiToolkitModule and GridStateModule.";
@@ -71,8 +76,8 @@ export function createAgGridAssistant(
   async function send(query: string): Promise<string> {
     const schema = api.getStructuredSchema(options.schema);
     const state = api.getState();
-    if (!isRecord(schema)) throw new Error(NO_SCHEMA);
-    if (!isRecord(state)) throw new Error(NO_STATE);
+    if (!isRecord(schema)) throw new GridsayError(NO_SCHEMA);
+    if (!isRecord(state)) throw new GridsayError(NO_STATE);
     const body: AgGridPromptRequest = {
       query,
       schema,
@@ -87,11 +92,11 @@ export function createAgGridAssistant(
     let response: Response;
     try {
       response = await fetch(options.url, init);
-    } catch {
-      throw new Error(CONNECTION_FAILED);
+    } catch (cause) {
+      throw new GridsayError(CONNECTION_FAILED, { cause });
     }
     const { data } = await readEnvelope(response);
-    if (!isAnswer(data)) throw new Error(INVALID_ANSWER);
+    if (!isAnswer(data)) throw new GridsayError(INVALID_ANSWER, { status: response.status });
 
     const { gridState, propertiesToIgnore: ignore } = data;
     conversationId = data.conversationId;
@@ -99,11 +104,11 @@ export function createAgGridAssistant(
     if (Object.keys(gridState).every((key) => ignore.includes(key))) return data.explanation;
     try {
       apply(gridState, ignore);
-    } catch {
+    } catch (cause) {
       try {
         apply(before, ignore);
       } catch {}
-      throw new Error(INVALID_ANSWER);
+      throw new GridsayError(INVALID_ANSWER, { cause });
     }
     last = { before, ignore };
     return data.explanation;

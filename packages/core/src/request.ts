@@ -1,12 +1,13 @@
 import type { PromptOptions } from './contract';
+import { GridsayError } from './error';
 
 export const SIGN_IN = 'Sign in to use the assistant.';
 
-export type Headers = Record<string, string>;
+export type RequestHeaders = Record<string, string>;
 
 /** What every helper takes to authenticate a request and to fill `options` of the prompt body. */
 export type RequestOptions = {
-  headers?: Headers | (() => Headers | Promise<Headers>);
+  headers?: RequestHeaders | (() => RequestHeaders | Promise<RequestHeaders>);
   publishableKey?: string;
   getToken?: () => string | Promise<string>;
   additionalContext?: string;
@@ -24,17 +25,19 @@ export function promptOptionsOf(options: RequestOptions): PromptOptions {
 }
 
 /** Fetched for every request; rejects with `SIGN_IN` when `getToken` gives nothing. */
-export async function requestHeaders(options: RequestOptions): Promise<Headers> {
+export async function requestHeaders(options: RequestOptions): Promise<RequestHeaders> {
   const { publishableKey, getToken } = options;
   const extra = typeof options.headers === 'function' ? await options.headers() : options.headers;
-  const result: Headers = { 'content-type': 'application/json', ...extra };
+  const result: RequestHeaders = { 'content-type': 'application/json', ...extra };
   if (publishableKey) result['x-api-key'] = publishableKey;
   if (getToken) {
     let token: string | undefined;
     try {
       token = await getToken();
-    } catch {}
-    if (!token) throw new Error(SIGN_IN);
+    } catch (cause) {
+      throw new GridsayError(SIGN_IN, { cause });
+    }
+    if (!token) throw new GridsayError(SIGN_IN);
     result.authorization = `Bearer ${token}`;
   }
   return result;

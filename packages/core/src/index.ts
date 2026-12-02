@@ -1,16 +1,5 @@
 export type * from './contract';
-export {
-  type Headers,
-  promptOptionsOf,
-  type RequestOptions,
-  requestHeaders,
-  SIGN_IN,
-} from './request';
-export {
-  CONNECTION_FAILED,
-  INVALID_ANSWER,
-  isRecord,
-  NOT_JSON,
-  readEnvelope,
-  readResponse,
-} from './response';
+export { GridsayError } from './error';
+export type { RequestHeaders, RequestOptions } from './request';
+export { SIGN_IN } from './request';
+export { CONNECTION_FAILED, INVALID_ANSWER, NOT_JSON } from './response';

@@ -1,5 +1,5 @@
 import type { ColumnFilter } from '@gridsay/core';
-import { isRecord } from '@gridsay/core';
+import { isRecord } from '@gridsay/core/internal';
 
 /** The column types the assistant knows, with the MUI X Data Grid's meaning. */
 export type ColumnType = 'string' | 'number' | 'date' | 'dateTime' | 'boolean' | 'singleSelect';

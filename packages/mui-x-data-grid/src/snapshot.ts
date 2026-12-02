@@ -6,7 +6,7 @@ import type {
   GridFeature,
   GridSnapshot,
 } from '@gridsay/core';
-import { isRecord } from '@gridsay/core';
+import { isRecord } from '@gridsay/core/internal';
 import type { ValueOptions } from '@mui/x-data-grid-premium';
 import { type Column, type GridApi, readSwitches, SINGLE_GROUPING_FIELD } from './grid';
 

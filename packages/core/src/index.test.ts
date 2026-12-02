@@ -1,14 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import {
   CONNECTION_FAILED,
+  GridsayError,
   INVALID_ANSWER,
   NOT_JSON,
   type PromptData,
-  promptOptionsOf,
-  readResponse,
-  requestHeaders,
   SIGN_IN,
 } from './index';
+import { promptOptionsOf, readResponse, requestHeaders } from './internal';
 
 const data: PromptData = {
   conversationId: 'c1',
@@ -43,6 +42,7 @@ describe('requestHeaders', () => {
     },
   ])('rejects with the sign-in message when there is no token', async (getToken) => {
     await expect(requestHeaders({ getToken })).rejects.toThrow(SIGN_IN);
+    await expect(requestHeaders({ getToken })).rejects.toBeInstanceOf(GridsayError);
   });
 });
 
@@ -67,6 +67,58 @@ describe('readResponse', () => {
   test('rejects a body that is not JSON, or not an answer', async () => {
     await expect(readResponse(new Response('<html>'))).rejects.toThrow(NOT_JSON);
     await expect(readResponse(Response.json({ ok: true, data: {} }))).rejects.toThrow(
+      INVALID_ANSWER,
+    );
+  });
+
+  test('carries the gateway code, status, wait and detail, with the message unchanged', async () => {
+    const response = Response.json(
+      {
+        ok: false,
+        message: 'Too many questions. Try again in 30 seconds.',
+        code: 'rate_limited',
+        statusCode: 429,
+        retryAfter: 30,
+        detail: 'The per-user minute limit (10) was reached.',
+      },
+      { status: 429 },
+    );
+    const error = await readResponse(response).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({
+      message: 'Too many questions. Try again in 30 seconds.',
+      code: 'rate_limited',
+      status: 429,
+      retryAfter: 30,
+      detail: 'The per-user minute limit (10) was reached.',
+    });
+  });
+
+  test('reads the wait from Retry-After when the body has none', async () => {
+    const response = Response.json(
+      { ok: false, message: 'Busy', code: 'rate_limited' },
+      { status: 429, headers: { 'retry-after': '12' } },
+    );
+    await expect(readResponse(response)).rejects.toMatchObject({ retryAfter: 12 });
+  });
+
+  test('keeps the status of a page that is not JSON, such as a wrong route path', async () => {
+    const response = new Response('<!doctype html>Not found', { status: 404 });
+    await expect(readResponse(response)).rejects.toMatchObject({ message: NOT_JSON, status: 404 });
+  });
+
+  test('refuses an answer longer than the gateway would ever send', async () => {
+    const filter = { column: 'price', operator: '>', value: 1 };
+    const within = { ...data, filters: Array.from({ length: 500 }, () => filter) };
+    expect((await readResponse(Response.json({ ok: true, data: within }))).filters).toHaveLength(
+      500,
+    );
+    const beyond = { ...data, filters: Array.from({ length: 30_000 }, () => filter) };
+    await expect(readResponse(Response.json({ ok: true, data: beyond }))).rejects.toThrow(
+      INVALID_ANSWER,
+    );
+    const longName = { ...data, sorting: [{ column: 'x'.repeat(256), direction: 'asc' }] };
+    await expect(readResponse(Response.json({ ok: true, data: longName }))).rejects.toThrow(
       INVALID_ANSWER,
     );
   });

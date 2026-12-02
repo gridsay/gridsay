@@ -42,7 +42,7 @@
     "check:package": "publint --strict && attw --pack . --profile esm-only"
   },
   "dependencies": {
-    "@gridsay/core": "workspace:^"
+    "@gridsay/core": "workspace:*"
   },
   "peerDependencies": {
     "@tanstack/table-core": "^9.3.1",

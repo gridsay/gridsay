@@ -39,7 +39,7 @@
     "check:package": "publint --strict && attw --pack . --profile esm-only"
   },
   "dependencies": {
-    "@gridsay/core": "workspace:^"
+    "@gridsay/core": "workspace:*"
   },
   "peerDependencies": {
     "@mui/x-data-grid-premium": "^9.18.0"

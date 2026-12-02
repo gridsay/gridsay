@@ -1,12 +1,12 @@
-import type { PromptData, PromptRequest } from '@gridsay/core';
 import {
   CONNECTION_FAILED,
+  GridsayError,
   INVALID_ANSWER,
-  promptOptionsOf,
+  type PromptData,
+  type PromptRequest,
   type RequestOptions,
-  readResponse,
-  requestHeaders,
 } from '@gridsay/core';
+import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
 import { type ColumnInfo, readColumns, readContext, readFeatures, readSnapshot } from './describe';
 import {
   type AssistantFilterValue,
@@ -17,7 +17,13 @@ import {
 import { assistantSort } from './sort';
 import type { AssistantTable, TableRow, TableSlices } from './types';
 
-export { CONNECTION_FAILED, INVALID_ANSWER, NOT_JSON, SIGN_IN } from '@gridsay/core';
+export {
+  CONNECTION_FAILED,
+  GridsayError,
+  INVALID_ANSWER,
+  NOT_JSON,
+  SIGN_IN,
+} from '@gridsay/core';
 export { type AssistantFilterValue, assistantFilter, type ColumnType } from './filter';
 export { assistantGroupedRowModel } from './group';
 export { assistantSort } from './sort';
@@ -56,7 +62,7 @@ const SETTLE_TIMEOUT = 1_000;
 const KEYS = ['columnFilters', 'globalFilter', 'sorting', 'grouping', 'rowSelection'] as const;
 
 const fail = (): never => {
-  throw new Error(INVALID_ANSWER);
+  throw new GridsayError(INVALID_ANSWER);
 };
 
 /** A singleSelect filter names an option by its label; the table holds its value. */
@@ -73,7 +79,9 @@ function filterEntries(filters: StoredFilter[], or: boolean) {
   }
   const byColumn = new Map<string, StoredFilter[]>();
   for (const filter of filters) {
-    byColumn.set(filter.column, [...(byColumn.get(filter.column) ?? []), filter]);
+    const list = byColumn.get(filter.column);
+    if (list) list.push(filter);
+    else byColumn.set(filter.column, [filter]);
   }
   return [...byColumn].map(([id, list]) => {
     const value: AssistantFilterValue = { logic: 'and', filters: list };
@@ -264,8 +272,8 @@ export function createTableAssistant(
     let response: Response;
     try {
       response = await fetch(options.url, init);
-    } catch {
-      throw new Error(CONNECTION_FAILED);
+    } catch (cause) {
+      throw new GridsayError(CONNECTION_FAILED, { cause });
     }
     const data = await readResponse(response);
     conversationId = data.conversationId;

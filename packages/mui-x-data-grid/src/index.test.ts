@@ -4,6 +4,7 @@ import { fakeGrid } from './fake-grid';
 import {
   CONNECTION_FAILED,
   createPromptResolver,
+  GridsayError,
   INVALID_ANSWER,
   NOT_JSON,
   type PromptResolverOptions,
@@ -156,6 +157,24 @@ describe('response', () => {
     const fetch = mockFetch();
     reply = () => new Response('<!doctype html>Bad gateway', { status: 502 });
     await expect(resolver()('q', '[]')).rejects.toThrow(NOT_JSON);
+    fetch.mockRestore();
+  });
+
+  test("rejects with a GridsayError that keeps the gateway's code, status and wait", async () => {
+    const fetch = mockFetch();
+    reply = () =>
+      json(
+        { ok: false, message: 'Slow down.', code: 'rate_limited', statusCode: 429, retryAfter: 5 },
+        429,
+      );
+    const error = await resolver()('q', '[]').catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({
+      message: 'Slow down.',
+      code: 'rate_limited',
+      status: 429,
+      retryAfter: 5,
+    });
     fetch.mockRestore();
   });
 
