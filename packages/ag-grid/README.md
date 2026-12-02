@@ -14,7 +14,8 @@ npm install @gridsay/ag-grid
 ```
 
 No peer dependencies and nothing imported from AG Grid: the grid's API is described by shape, so
-your own `GridApi` fits. The AI Toolkit is part of AG Grid Enterprise, a commercial package: you
+your own `GridApi` fits. A hand-written stand-in for the grid, such as a test double, needs
+`getColumn` as well as the state and schema methods. The AI Toolkit is part of AG Grid Enterprise, a commercial package: you
 need your own AG Grid licence, and the grid shows AG Grid's watermark and console notice without
 one.
 
