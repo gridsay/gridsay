@@ -220,10 +220,30 @@ describe('one prompt at a time', () => {
     const second = onPrompt('b', '[]');
     await expect(first).rejects.toThrow('Busy');
     await second;
-    // Later: after the queue has settled, not in the same microtask run.
-    await ticks();
     await onPrompt('c', '[]');
     expect(sent.map((_, i) => bodyOf(i).conversationId)).toEqual([undefined, undefined, undefined]);
+    fetch.mockRestore();
+  });
+
+  test('starts a new conversation while the previous answer is still being applied', async () => {
+    const fetch = mockFetch();
+    const { api } = fakeGrid();
+    // An answer to a chart takes the helper 500 ms to finish applying.
+    api.state.chartsIntegration.activeChartId = 'main';
+    reply = () =>
+      json({
+        ok: true,
+        data: answer({
+          aggregation: { salary: 'sum' },
+          chart: { dimensions: ['department'], values: ['salary'] },
+        }),
+      });
+    const onPrompt = resolver({ apiRef: { current: api } });
+    await onPrompt('chart salary by department', '[]');
+    await ticks();
+    // The grid sends no conversation id: the user started a new conversation.
+    await onPrompt('only remote', '[]');
+    expect(sent.map((_, i) => bodyOf(i).conversationId)).toEqual([undefined, undefined]);
     fetch.mockRestore();
   });
 });

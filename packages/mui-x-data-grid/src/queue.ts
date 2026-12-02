@@ -30,12 +30,13 @@ export function oneAtATime(send: Send): PromptResolver {
       call.received = sent.response.conversationId;
       return sent;
     });
-    queue = result
-      .then((sent) => sent.applied)
-      .catch(() => undefined)
-      .finally(() => {
-        if (pending === call) pending = undefined;
-      });
+    // Once the answer is back the grid knows its conversation id, so a prompt sent without one
+    // starts a new conversation, even while the helper is still applying the answer.
+    const settle = () => {
+      if (pending === call) pending = undefined;
+    };
+    void result.then(settle, settle);
+    queue = result.then((sent) => sent.applied).catch(() => undefined);
     return result.then((sent) => sent.response);
   };
 }
