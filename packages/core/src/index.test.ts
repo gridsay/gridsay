@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import * as api from './index';
 import {
   CONNECTION_FAILED,
   CONNECTION_FAILED_CODE,
@@ -9,8 +10,7 @@ import {
   NOT_JSON_CODE,
   type PromptData,
   SIGN_IN,
-  SIGN_IN_CODE,
-  UNEXPECTED_ERROR_CODE,
+  UNAUTHENTICATED_USER_CODE,
 } from './index';
 import { promptOptionsOf, readResponse, requestHeaders } from './internal';
 
@@ -48,7 +48,9 @@ describe('requestHeaders', () => {
   ])('rejects with the sign-in message when there is no token', async (getToken) => {
     await expect(requestHeaders({ getToken })).rejects.toThrow(SIGN_IN);
     await expect(requestHeaders({ getToken })).rejects.toBeInstanceOf(GridsayError);
-    await expect(requestHeaders({ getToken })).rejects.toMatchObject({ code: SIGN_IN_CODE });
+    await expect(requestHeaders({ getToken })).rejects.toMatchObject({
+      code: UNAUTHENTICATED_USER_CODE,
+    });
   });
 });
 
@@ -72,6 +74,46 @@ test('promptOptionsOf sends only the options that are set', () => {
   expect(promptOptionsOf({ privateMode: false, referenceId: 'u1' })).toEqual({
     privateMode: false,
     metadata: { referenceId: 'u1' },
+  });
+});
+
+describe('a 401', () => {
+  test("from your route without a code is the gateway's unauthenticated_user", async () => {
+    const said = Response.json({ ok: false, message: 'Log in first.' }, { status: 401 });
+    await expect(readResponse(said)).rejects.toMatchObject({
+      message: 'Log in first.',
+      code: UNAUTHENTICATED_USER_CODE,
+      status: 401,
+    });
+    for (const silent of [
+      Response.json({ ok: false }, { status: 401 }),
+      new Response('Unauthorized', { status: 401 }),
+      Response.json({ error: 'no session' }, { status: 401 }),
+    ]) {
+      await expect(readResponse(silent)).rejects.toMatchObject({
+        message: SIGN_IN,
+        code: UNAUTHENTICATED_USER_CODE,
+        status: 401,
+      });
+    }
+  });
+
+  test('with a code keeps it', async () => {
+    const response = Response.json(
+      { ok: false, message: 'Unknown key.', code: 'invalid_api_key' },
+      { status: 401 },
+    );
+    await expect(readResponse(response)).rejects.toMatchObject({
+      message: 'Unknown key.',
+      code: 'invalid_api_key',
+    });
+  });
+
+  test('is the only status given a code the body did not send', async () => {
+    const error = await readResponse(
+      Response.json({ ok: false, message: 'No.' }, { status: 403 }),
+    ).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ message: 'No.', code: undefined, status: 403 });
   });
 });
 
@@ -171,42 +213,40 @@ describe('readResponse', () => {
   });
 });
 
-describe('local codes', () => {
-  // The gateway's codes (`errorCodeSchema` on the server); a local code must never be one of them.
-  const GATEWAY = [
-    'invalid_request',
-    'invalid_api_key',
-    'origin_not_allowed',
-    'unauthorized',
-    'unauthenticated_user',
-    'forbidden',
-    'not_found',
-    'rate_limited',
-    'quota_exceeded',
-    'billing_limit_exceeded',
-    'query_not_understood',
-    'context_too_large',
-    'upstream_unavailable',
-    'internal_error',
-    'version_conflict',
-    'action_refused',
-  ];
+// The gateway's codes (`errorCodeSchema` on the server).
+const GATEWAY = [
+  'invalid_request',
+  'invalid_api_key',
+  'origin_not_allowed',
+  'unauthorized',
+  'unauthenticated_user',
+  'forbidden',
+  'not_found',
+  'rate_limited',
+  'quota_exceeded',
+  'billing_limit_exceeded',
+  'query_not_understood',
+  'context_too_large',
+  'upstream_unavailable',
+  'internal_error',
+  'version_conflict',
+  'action_refused',
+];
 
-  test("are lower snake case, distinct from the messages, and not the gateway's", () => {
-    const codes = [
-      SIGN_IN_CODE,
-      CONNECTION_FAILED_CODE,
-      NOT_JSON_CODE,
-      INVALID_ANSWER_CODE,
-      UNEXPECTED_ERROR_CODE,
-    ];
-    expect(codes).toEqual([
-      'sign_in',
-      'connection_failed',
-      'not_json',
-      'invalid_answer',
-      'unexpected_error',
-    ]);
-    for (const code of codes) expect(GATEWAY).not.toContain(code);
+test("every exported code is lower snake case, and only the sign-in one is the gateway's", () => {
+  const codes = Object.fromEntries(Object.entries(api).filter(([name]) => name.endsWith('_CODE')));
+  expect(codes).toEqual({
+    UNAUTHENTICATED_USER_CODE: 'unauthenticated_user',
+    CONNECTION_FAILED_CODE: 'connection_failed',
+    NOT_JSON_CODE: 'not_json',
+    INVALID_ANSWER_CODE: 'invalid_answer',
+    UNEXPECTED_ERROR_CODE: 'unexpected_error',
+    CANNOT_APPLY_CODE: 'cannot_apply',
   });
+  for (const [name, code] of Object.entries(codes)) {
+    expect(code).toMatch(/^[a-z]+(_[a-z]+)*$/);
+    // Shared on purpose: "not signed in" is one code, whether the helper or the gateway finds it.
+    if (name === 'UNAUTHENTICATED_USER_CODE') expect(GATEWAY).toContain(code);
+    else expect(GATEWAY).not.toContain(code);
+  }
 });

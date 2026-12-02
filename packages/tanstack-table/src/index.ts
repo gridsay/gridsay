@@ -31,7 +31,7 @@ export {
   NOT_JSON,
   NOT_JSON_CODE,
   SIGN_IN,
-  SIGN_IN_CODE,
+  UNAUTHENTICATED_USER_CODE,
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 export { type AssistantFilterValue, assistantFilter, type ColumnType } from './filter';
@@ -58,10 +58,13 @@ export type TableAssistant = {
   ask: (question: string) => Promise<void>;
   /**
    * Puts back what the last answer changed, leaving the rest of the table as it is now.
-   * Returns false when there is nothing to undo.
+   * Returns false, doing nothing, when there is nothing to undo or a question is pending.
    */
   undo: () => boolean;
-  /** True when there is an applied answer to undo. A refusal leaves it unchanged. */
+  /**
+   * True when there is an applied answer to undo and no question is pending. A refusal leaves the
+   * answer to undo as it was.
+   */
   readonly canUndo: boolean;
   /**
    * Starts a new conversation and forgets what `undo` would put back; the table stays as it is.
@@ -328,6 +331,8 @@ export function createTableAssistant(
   // `reset()` starts a new generation; a question from an older one must not touch anything.
   let generation = 0;
   let wire = tripwire();
+  // Questions of this generation not yet settled; undo waits until there are none.
+  let pending = 0;
 
   async function send(query: string, live: () => boolean) {
     const stale = () => {
@@ -371,7 +376,7 @@ export function createTableAssistant(
 
   return {
     get canUndo() {
-      return last !== undefined;
+      return last !== undefined && pending === 0;
     },
     // One question at a time, so a follow-up is read from the table after the previous answer is on it.
     ask(question) {
@@ -384,10 +389,14 @@ export function createTableAssistant(
           throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
         });
       queue = result.catch(() => undefined);
-      return Promise.race([result, wire.tripped]);
+      pending += 1;
+      return Promise.race([result, wire.tripped]).finally(() => {
+        if (live()) pending -= 1;
+      });
     },
     undo() {
-      if (!last) return false;
+      // While a question is pending, its answer would land on top of what undo puts back.
+      if (!last || pending > 0) return false;
       const before = last;
       last = undefined;
       write(table, before);
@@ -402,6 +411,7 @@ export function createTableAssistant(
       generation += 1;
       conversationId = undefined;
       last = undefined;
+      pending = 0;
       // A new question does not wait for an answer nobody will use.
       queue = Promise.resolve();
       wire.trip();

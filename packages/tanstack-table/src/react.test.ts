@@ -354,3 +354,30 @@ test('a question that succeeds clears the failure of the one before it', async (
     fetchSpy.mockRestore();
   }
 });
+
+test('canUndo is false while a question is pending, and undo does nothing then', async () => {
+  let send = () => {};
+  const seen = new Promise<void>((resolve) => {
+    send = resolve;
+  });
+  const fetchSpy = reply(
+    ok(answer({ sorting: [{ column: 'price', direction: 'desc' }] })),
+    seen.then(() => ok(answer({ sorting: [{ column: 'price', direction: 'asc' }] }))),
+  );
+  const view = await render();
+  try {
+    expect(await view().assistant.ask('most expensive first')).toBe(true);
+    await until(() => view().assistant.canUndo);
+    const asked = view().assistant.ask('cheapest first');
+    await until(() => view().assistant.pending);
+    expect(view().assistant.canUndo).toBe(false);
+    expect(view().assistant.undo()).toBe(false);
+    send();
+    expect(await asked).toBe(true);
+    await until(() => !view().assistant.pending);
+    expect(view().assistant.canUndo).toBe(true);
+    await until(() => view().ids.join() === 'a,c,b');
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});

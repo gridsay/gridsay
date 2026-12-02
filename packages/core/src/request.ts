@@ -1,9 +1,11 @@
 import type { PromptOptions } from './contract';
 import { GridsayError } from './error';
-import { INVALID_ANSWER, UNEXPECTED_ERROR_CODE } from './response';
-
-export const SIGN_IN = 'Sign in to use the assistant.';
-export const SIGN_IN_CODE = 'sign_in';
+import {
+  INVALID_ANSWER,
+  SIGN_IN,
+  UNAUTHENTICATED_USER_CODE,
+  UNEXPECTED_ERROR_CODE,
+} from './response';
 
 export type RequestHeaders = Record<string, string>;
 
@@ -45,9 +47,9 @@ export async function requestHeaders(options: RequestOptions): Promise<RequestHe
     try {
       token = await getToken();
     } catch (cause) {
-      throw new GridsayError(SIGN_IN, { code: SIGN_IN_CODE, cause });
+      throw new GridsayError(SIGN_IN, { code: UNAUTHENTICATED_USER_CODE, cause });
     }
-    if (!token) throw new GridsayError(SIGN_IN, { code: SIGN_IN_CODE });
+    if (!token) throw new GridsayError(SIGN_IN, { code: UNAUTHENTICATED_USER_CODE });
     result.authorization = `Bearer ${token}`;
   }
   return result;
