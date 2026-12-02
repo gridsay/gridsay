@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!**/*.md", "!**/next-env.d.ts"]
+    "includes": ["**", "!**/*.md", "!**/next-env.d.ts", "!packages/cli/output.schema.json"]
   },
   "formatter": {
     "enabled": true,

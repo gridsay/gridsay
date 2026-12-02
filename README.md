@@ -14,8 +14,10 @@ table. See [gridsay.com](https://gridsay.com).
 | [`@gridsay/tanstack-table`](packages/tanstack-table) | TanStack Table v9, with a React hook at `@gridsay/tanstack-table/react` | Served |
 | [`@gridsay/ag-grid`](packages/ag-grid) | AG Grid's AI Toolkit (Enterprise) | Early access: the endpoint answers today and uses your credits, but is not supported yet; its behaviour and price may change |
 | [`@gridsay/core`](packages/core) | What the table packages share: `GridsayError`, the error sentences, the wire types | Used by the packages above |
+| [`@gridsay/cli`](packages/cli) | The `gridsay` command: signs in through your browser, creates a secret key, writes it to `.env.local` and adds the server route to a Next.js app | Not published yet |
 
-All packages are at 0.1.0, ESM only, MIT licensed. Their APIs may change before 1.0.
+The table packages and `@gridsay/core` are at 0.1.0. All packages are ESM only and MIT licensed;
+their APIs may change before 1.0.
 
 ## Examples
 
