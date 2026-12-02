@@ -1,0 +1,43 @@
+{
+  "name": "@gridsay/core",
+  "version": "0.1.0",
+  "description": "The request, response and error handling shared by the Gridsay table packages.",
+  "keywords": [
+    "gridsay",
+    "ai",
+    "data-grid",
+    "table"
+  ],
+  "homepage": "https://gridsay.com/docs/quickstart",
+  "bugs": {
+    "url": "https://github.com/gridsay/gridsay/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gridsay/gridsay.git",
+    "directory": "packages/core"
+  },
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "check:package": "publint --strict && attw --pack . --profile esm-only"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}
