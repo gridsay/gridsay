@@ -14,7 +14,12 @@ import {
 import { createElement, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { assistantColumn, type TableAssistantState, useTableAssistant } from './react';
+import {
+  assistantColumn,
+  GridsayError,
+  type TableAssistantState,
+  useTableAssistant,
+} from './react';
 
 type Row = { id: string; name: string; price: number };
 const DATA: Row[] = [
@@ -218,6 +223,94 @@ test('canUndo follows applied answers, survives refusals, and clears after undo'
     expect(view().assistant.undo()).toBe(true);
     await until(() => !view().assistant.canUndo);
     expect(view().assistant.undo()).toBe(false);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test('gives the whole error beside the sentence, and clears both on the next question', async () => {
+  const fetchSpy = reply(
+    Response.json(
+      { ok: false, message: 'Too many questions.', code: 'rate_limited', retryAfter: 30 },
+      { status: 429 },
+    ),
+    ok(answer()),
+  );
+  const view = await render();
+  try {
+    expect(view().assistant.failure).toBeNull();
+    expect(await view().assistant.ask('red ones')).toBe(false);
+    await until(() => view().assistant.failure !== null);
+    const { failure, error } = view().assistant;
+    expect(failure).toBeInstanceOf(GridsayError);
+    expect(failure).toMatchObject({
+      message: 'Too many questions.',
+      code: 'rate_limited',
+      status: 429,
+      retryAfter: 30,
+    });
+    expect(error).toBe('Too many questions.');
+    expect(await view().assistant.ask('all')).toBe(true);
+    await until(() => view().assistant.failure === null);
+    expect(view().assistant.error).toBeNull();
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test('reset starts a new conversation, clears the error and undo, and keeps the view', async () => {
+  const bodies: { conversationId?: string }[] = [];
+  const answers = [
+    ok(answer({ conversationId: 'c4', sorting: [{ column: 'price', direction: 'desc' }] })),
+    Response.json({ ok: false, message: 'There is no colour column.' }, { status: 422 }),
+    ok(answer()),
+  ];
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return answers[bodies.length - 1] ?? Response.error();
+  });
+  const view = await render();
+  try {
+    expect(await view().assistant.ask('most expensive first')).toBe(true);
+    await until(() => view().ids.join() === 'b,c,a');
+    expect(await view().assistant.ask('red ones')).toBe(false);
+    await until(() => view().assistant.error !== null && view().assistant.canUndo);
+
+    view().assistant.reset();
+    await until(() => !view().assistant.canUndo);
+    expect(view().assistant.error).toBeNull();
+    expect(view().assistant.failure).toBeNull();
+    expect(view().assistant.undo()).toBe(false);
+    expect(view().ids).toEqual(['b', 'c', 'a']);
+
+    expect(await view().assistant.ask('all')).toBe(true);
+    expect(bodies.map((body) => body.conversationId)).toEqual([undefined, 'c4', undefined]);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test('a question in flight when reset is called resolves false, with no error, and changes nothing', async () => {
+  let send = () => {};
+  const seen = new Promise<void>((resolve) => {
+    send = resolve;
+  });
+  const fetchSpy = reply(
+    seen.then(() => ok(answer({ sorting: [{ column: 'price', direction: 'desc' }] }))),
+  );
+  const view = await render();
+  try {
+    const asked = view().assistant.ask('most expensive first');
+    await until(() => view().assistant.pending);
+    view().assistant.reset();
+    expect(await asked).toBe(false);
+    await until(() => !view().assistant.pending);
+    send();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(view().ids).toEqual(['a', 'b', 'c']);
+    expect(view().assistant.error).toBeNull();
+    expect(view().assistant.failure).toBeNull();
+    expect(view().assistant.canUndo).toBe(false);
   } finally {
     fetchSpy.mockRestore();
   }

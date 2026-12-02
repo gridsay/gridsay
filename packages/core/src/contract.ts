@@ -77,6 +77,8 @@ export type GridColumnLimits = {
 
 /** What the grid can do and what it shows when the prompt is sent. */
 export type GridSnapshot = {
+  /** The table library that sent the request. Left out means the MUI X Data Grid. */
+  table?: 'mui-x' | 'tanstack-table';
   /** Features switched off for the whole grid, or not installed (charts). */
   disabled?: GridFeature[];
   /** Keyed by column field. Only columns with a restriction or options are listed. */
