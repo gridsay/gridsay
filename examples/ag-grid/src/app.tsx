@@ -220,7 +220,6 @@ export function App() {
           <span className="label">AG Grid demo</span>
         </div>
         <div className="bar-end">
-          <span className="badge badge-neutral">Early access</span>
           <ThemeToggle />
         </div>
       </header>

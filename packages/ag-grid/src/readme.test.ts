@@ -319,6 +319,7 @@ describe('what the README must say, and must not', () => {
     'README.md': read('../../../README.md'),
     'examples/ag-grid/README.md': read('../../../examples/ag-grid/README.md'),
     'examples/ag-grid/.env.example': read('../../../examples/ag-grid/.env.example'),
+    'examples/ag-grid/src/app.tsx': read('../../../examples/ag-grid/src/app.tsx'),
     'packages/ag-grid/package.json': read('../package.json'),
   };
 
@@ -364,6 +365,16 @@ describe('what the README must say, and must not', () => {
       expect([...LINKS, ENDPOINT], address).toContain(full);
     }
     for (const link of LINKS) expect(readme).toContain(link);
+  });
+
+  test('the root README sends every table row to the status page', () => {
+    const rows = texts['README.md']
+      .split('\n')
+      .filter((line) => /^\| \[`@gridsay\/(mui-x|tanstack|ag)/.test(line));
+    expect(rows).toHaveLength(3);
+    for (const row of rows)
+      expect(row).toContain('| [Status](https://gridsay.com/features#status) |');
+    expect(texts['README.md']).not.toContain('Served');
   });
 
   test('the root README no longer names what is not in 0.1.0', () => {

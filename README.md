@@ -10,7 +10,7 @@ table. See [gridsay.com](https://gridsay.com).
 
 | Package | For | Status |
 |---|---|---|
-| [`@gridsay/mui-x-data-grid`](packages/mui-x-data-grid) | MUI X Data Grid Premium AI Assistant | Served |
+| [`@gridsay/mui-x-data-grid`](packages/mui-x-data-grid) | MUI X Data Grid Premium AI Assistant | [Status](https://gridsay.com/features#status) |
 | [`@gridsay/tanstack-table`](packages/tanstack-table) | TanStack Table v9, with a React hook at `@gridsay/tanstack-table/react` | [Status](https://gridsay.com/features#status) |
 | [`@gridsay/ag-grid`](packages/ag-grid) | AG Grid's AI Toolkit (Enterprise) | [Status](https://gridsay.com/features#status) |
 | [`@gridsay/core`](packages/core) | What the table packages share: `GridsayError`, the error sentences, the wire types | Used by the packages above |
