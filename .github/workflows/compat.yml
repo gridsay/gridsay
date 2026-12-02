@@ -1,0 +1,118 @@
+name: TanStack compatibility
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - packages/tanstack-table/**
+      - packages/core/**
+      - .github/workflows/compat.yml
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+  pull_request:
+    paths:
+      - packages/tanstack-table/**
+      - packages/core/**
+      - .github/workflows/compat.yml
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig.base.json
+  schedule:
+    - cron: "23 7 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tanstack-compat-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["9.3.1", latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Override both TanStack packages throughout the workspace
+        env:
+          TABLE_VERSION: ${{ matrix.version }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+          manifest.pnpm ??= {};
+          manifest.pnpm.overrides = {
+            ...manifest.pnpm.overrides,
+            '@tanstack/table-core': process.env.TABLE_VERSION,
+            '@tanstack/react-table': process.env.TABLE_VERSION,
+          };
+          writeFileSync('package.json', JSON.stringify(manifest, null, 2));
+          JS
+          pnpm install --no-frozen-lockfile
+          pnpm --filter @gridsay/tanstack-table list @tanstack/table-core @tanstack/react-table
+      - name: Assert the installed TanStack versions match the matrix leg
+        env:
+          TABLE_VERSION: ${{ matrix.version }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import { createRequire } from 'node:module';
+          import { resolve } from 'node:path';
+          const require = createRequire(resolve('packages/tanstack-table/package.json'));
+          for (const name of ['@tanstack/table-core', '@tanstack/react-table']) {
+            const latest = JSON.parse(execFileSync('pnpm', [
+              'view', name, 'dist-tags.latest', '--json', '--registry=https://registry.npmjs.org',
+            ], { encoding: 'utf8' }));
+            const installed = require(`${name}/package.json`).version;
+            const expected = process.env.TABLE_VERSION === 'latest' ? latest : process.env.TABLE_VERSION;
+            assert.equal(installed, expected, `${name}: installed version must match ${process.env.TABLE_VERSION}`);
+            console.log(`${name}: installed ${installed}, expected ${expected}, registry latest ${latest}`);
+            if (latest === '9.3.1') {
+              console.log(`::notice::Both matrix legs resolve ${name} to 9.3.1; no newer latest release exists.`);
+            }
+          }
+          JS
+      - run: pnpm build --filter=@gridsay/tanstack-table...
+      - run: pnpm --filter @gridsay/tanstack-table typecheck
+      - run: pnpm --filter @gridsay/tanstack-table test
+      - name: Prove grouping detects a missing tableMemo export
+        run: node packages/tanstack-table/compat/missing-memo.mjs
+
+  install:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        manager: [npm, pnpm, bun]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install Bun from the public registry
+        if: matrix.manager == 'bun'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/bun" bun@1.4.5
+          echo "$RUNNER_TEMP/bun/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build --filter=@gridsay/tanstack-table...
+      - name: Pack and install in a fresh Vite React app
+        env:
+          PACKAGE_MANAGER: ${{ matrix.manager }}
+        run: node packages/tanstack-table/compat/install.mjs "$PACKAGE_MANAGER"
