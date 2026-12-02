@@ -22,13 +22,18 @@ For React, add `ag-grid-react`.
 
 ### 2. Register the AG Grid modules
 
-The helper reads the grid through two modules: `AiToolkitModule` from `ag-grid-enterprise` and `GridStateModule` from `ag-grid-community`. Register them with the modules your grid already uses (`AllEnterpriseModule` includes both).
+The helper reads the grid through two modules: `AiToolkitModule` from `ag-grid-enterprise` and `GridStateModule` from `ag-grid-community`. Register them with the modules your grid already uses (`AllEnterpriseModule` includes both). The assistant can only filter a column that has a filter, with its filter's module registered: the example below filters numbers and text, so it registers those two as well.
 
 ```ts
-import { GridStateModule, ModuleRegistry } from 'ag-grid-community';
+import {
+  GridStateModule,
+  ModuleRegistry,
+  NumberFilterModule,
+  TextFilterModule,
+} from 'ag-grid-community';
 import { AiToolkitModule } from 'ag-grid-enterprise';
 
-ModuleRegistry.registerModules([GridStateModule, AiToolkitModule]);
+ModuleRegistry.registerModules([GridStateModule, AiToolkitModule, NumberFilterModule, TextFilterModule]);
 ```
 
 ### 3. Add a server route
@@ -41,7 +46,10 @@ const isSignedIn = async (_request: Request) => false;
 
 export async function POST(request: Request) {
   if (!(await isSignedIn(request))) {
-    return Response.json({ ok: false, message: 'Sign in to use the assistant.' }, { status: 401 });
+    return Response.json(
+      { ok: false, code: 'unauthenticated_user', message: 'Sign in to use the assistant.' },
+      { status: 401 },
+    );
   }
   const response = await fetch('https://api.gridsay.com/api/v1/aggrid/prompt', {
     method: 'POST',
@@ -75,7 +83,12 @@ import { useRef } from 'react';
 
 type Order = { country: string; amount: number; date: string };
 
-const columnDefs: ColDef<Order>[] = [{ field: 'country' }, { field: 'amount' }, { field: 'date' }];
+// A column the assistant may filter needs a filter; sorting is on by default.
+const columnDefs: ColDef<Order>[] = [
+  { field: 'country', filter: 'agTextColumnFilter' },
+  { field: 'amount', filter: 'agNumberColumnFilter' },
+  { field: 'date' },
+];
 
 export function Orders({ rowData }: { rowData: Order[] }) {
   const assistant = useRef<AgGridAssistant | null>(null);

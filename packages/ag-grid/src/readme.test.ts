@@ -158,7 +158,11 @@ describe('server route', () => {
     vi.stubGlobal('fetch', upstream);
     const response = await compile()(request());
     expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ ok: false, message: UNAUTHENTICATED_USER });
+    expect(await response.json()).toEqual({
+      ok: false,
+      code: 'unauthenticated_user',
+      message: UNAUTHENTICATED_USER,
+    });
     expect(upstream).not.toHaveBeenCalled();
   });
 
@@ -534,6 +538,17 @@ describe.each(Object.entries(packages))('%s README and its codes', (_, { text, e
     );
   });
 
+  test('a route in it refuses a signed-out caller with a 401 and unauthenticated_user', () => {
+    const blocks = [...text.matchAll(/```\w*\n([\s\S]*?)```/g)].map((match) => match[1] ?? '');
+    const routes = blocks.filter((code) => code.includes('export async function POST'));
+    const refusals = routes.flatMap((code) => [
+      ...code.matchAll(/Response\.json\(([^;]*?)\{ status: 401 \},?\s*\)/g),
+    ]);
+    // Every route refuses someone, so a route without a matching 401 means this check went blind.
+    expect(refusals.length).toBeGreaterThanOrEqual(routes.length);
+    for (const [refusal] of refusals) expect(refusal).toContain("code: 'unauthenticated_user'");
+  });
+
   test('the not_json row sends a 401 to unauthenticated_user', () => {
     expect(rowOf(text, 'not_json')).toHaveLength(1);
     expect(rowOf(text, 'not_json')[0]).toContain('(a 401 is `unauthenticated_user` instead)');
@@ -666,5 +681,76 @@ describe('what the AG Grid README says each local code means', () => {
       .catch((caught: unknown) => caught);
     expect(error).toMatchObject({ code: 'no_state', message: helper.NO_STATE });
     expect(upstream).not.toHaveBeenCalled();
+  });
+});
+
+describe('the questions the README asks', () => {
+  /**
+   * What each question in the README's code needs from the React example's columns: the filters
+   * a column may have, and the columns to sort or group by. A new question needs an entry here.
+   */
+  const NEEDS: Record<
+    string,
+    { filter?: Record<string, string[]>; sort?: string[]; group?: string[] }
+  > = {
+    'orders over 500 from Germany': {
+      filter: {
+        amount: ['agNumberColumnFilter'],
+        country: ['agTextColumnFilter', 'agSetColumnFilter'],
+      },
+    },
+    'orders over 500 from Germany, newest first': {
+      filter: {
+        amount: ['agNumberColumnFilter'],
+        country: ['agTextColumnFilter', 'agSetColumnFilter'],
+      },
+      sort: ['date'],
+    },
+    // The errors section's example of a question the assistant declines: it needs none of these.
+    'make a chart of orders by country': {},
+  };
+  const MODULE_OF: Record<string, string> = {
+    agNumberColumnFilter: 'NumberFilterModule',
+    agTextColumnFilter: 'TextFilterModule',
+    agSetColumnFilter: 'SetFilterModule',
+    agDateColumnFilter: 'DateFilterModule',
+  };
+
+  type Column = { field?: string; filter?: unknown; sortable?: boolean; enableRowGroup?: boolean };
+  const react = codeBlocks.find((block) => block.code.includes('<AgGridReact'))?.code ?? '';
+  const literal = /const columnDefs[^=]*=\s*(\[[\s\S]*?\]);/.exec(react)?.[1] ?? '[]';
+  const columns: Column[] = new Function(`return ${literal};`)();
+  const registered =
+    /registerModules\(\[([^\]]*)\]\)/
+      .exec(codeBlocks.map((block) => block.code).join('\n'))?.[1]
+      ?.split(',')
+      .map((name) => name.trim()) ?? [];
+  const questions = codeBlocks.flatMap((block) =>
+    [...block.code.matchAll(/\bask\('([^']+)'\)/g)].map((match) => match[1] ?? ''),
+  );
+
+  test('the React example has its columns and registers modules', () => {
+    expect(columns.map((column) => column.field)).toEqual(['country', 'amount', 'date']);
+    expect(registered).toEqual(expect.arrayContaining(['GridStateModule', 'AiToolkitModule']));
+    expect(questions.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test.each(questions)('"%s" can be done by the example grid', (question) => {
+    expect(Object.keys(NEEDS), 'a question without an entry in NEEDS').toContain(question);
+    const needs = NEEDS[question] ?? {};
+    const column = (field: string) => columns.find((candidate) => candidate.field === field);
+    for (const [field, filters] of Object.entries(needs.filter ?? {})) {
+      const filter = column(field)?.filter;
+      expect(filters, `${field} needs one of these filters`).toContain(filter);
+      const module = MODULE_OF[String(filter)] ?? '';
+      expect(registered, `${String(filter)} needs ${module} registered`).toContain(module);
+    }
+    for (const field of needs.sort ?? []) {
+      expect(column(field), field).toBeDefined();
+      expect(column(field)?.sortable, `${field} must stay sortable`).not.toBe(false);
+    }
+    for (const field of needs.group ?? []) {
+      expect(column(field)?.enableRowGroup, `${field} needs enableRowGroup`).toBe(true);
+    }
   });
 });
