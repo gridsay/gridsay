@@ -1,6 +1,5 @@
 # Publishes the packages whose versions changed to npm, with provenance.
-# Not enabled yet: it runs only from main, and only when the repository variable RELEASE_ENABLED is
-# "true", which the owner sets once the npm organisation and trusted publishing are configured.
+# It runs only from main, and only while the repository variable RELEASE_ENABLED is "true".
 # See CONTRIBUTING.md.
 name: Release
 
@@ -29,7 +28,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: pnpm
+          # No dependency cache in a job that publishes.
           registry-url: https://registry.npmjs.org
       # The same checks as CI, without the AG Grid example: no CI job installs AG Grid Enterprise.
       - run: pnpm install --frozen-lockfile --filter=!@gridsay/example-ag-grid
@@ -38,6 +37,16 @@ jobs:
       - run: pnpm test --filter=!@gridsay/example-ag-grid
       - run: pnpm build --filter=!@gridsay/example-ag-grid
       - run: pnpm check:package --filter=!@gridsay/example-ag-grid
-      # npm trusted publishing (OIDC): no token. Publishes only versions not yet on npm, then tags them.
+      # changeset publish tags each published version with an annotated tag, which needs an identity.
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      # Publishes only versions not yet on npm, with provenance (publishConfig and id-token: write),
+      # then tags them.
+      # NPM_TOKEN, a secret of the npm environment, is for the first publish only: npm can configure
+      # a trusted publisher only on a package that exists. Afterwards each package moves to trusted
+      # publishing (OIDC), this env entry and the secret go, and the packages disallow tokens.
       - run: pnpm changeset publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - run: git push --follow-tags
