@@ -53,7 +53,8 @@ reached, or a question it cannot apply to this grid). Catch it and show `error.m
 ## How it behaves
 
 - **Every question reads the grid again**: its schema and its state, so manual changes and
-  follow-ups are seen. The conversation id from each answer is sent with the next question.
+  follow-ups are seen. The conversation id from each answer is sent with the next question. On a
+  very wide grid a follow-up may see only the latest exchange.
 - **One question at a time.** `ask` and `undo` run in call order; each waits for earlier ones.
 - **An answer that changes nothing leaves the grid alone.** When the answer leaves every section
   as it is, `setState` is not called, `undo` still puts back the answer before it, and the
@@ -65,6 +66,13 @@ reached, or a question it cannot apply to this grid). Catch it and show `error.m
   rejects with "The assistant can't read this grid's schema. Register AiToolkitModule and
   GridStateModule." (`NO_SCHEMA`), or the matching "state" message (`NO_STATE`).
 - Missing or null pivot sections turn pivot mode off, including on undo, unless pivot is ignored.
+- **Pivot mode.** There AG Grid builds the schema from the pivot result columns and, when they
+  cannot group or pivot, leaves out `pivot` and `rowGroup`. The helper sends those two sections as
+  it last read them outside pivot mode, keeping only the columns the grid still has and that still
+  allow grouping or pivoting (`getColumn`), so "turn the pivot off" and "start over" can be
+  answered. Filters, visibility and widths still name only the pivot result columns there, and a
+  grid that opens in pivot mode has no earlier sections until it leaves it once (by undo or your
+  own reset).
 
 ## Status
 

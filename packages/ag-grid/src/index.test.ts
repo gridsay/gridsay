@@ -25,6 +25,11 @@ function fakeGrid(
     sets: [] as { state: Record<string, unknown>; ignore: string[] | undefined }[],
     schema: SCHEMA as unknown,
     failSetState: false,
+    /** The columns the grid has, and whether each may group and pivot. */
+    columns: { plan: { rowGroup: true, pivot: true } } as Record<
+      string,
+      { rowGroup: boolean; pivot: boolean }
+    >,
   };
   const api: AgGridApi = {
     getStructuredSchema: (params) => {
@@ -32,6 +37,12 @@ function fakeGrid(
       return grid.schema;
     },
     getState: () => grid.state,
+    getColumn: (key) => {
+      const column = grid.columns[key];
+      return column
+        ? { isAllowRowGroup: () => column.rowGroup, isAllowPivot: () => column.pivot }
+        : null;
+    },
     setState: (state, ignore) => {
       grid.sets.push({ state, ignore });
       if (grid.failSetState) throw new Error('bad state');
@@ -164,6 +175,139 @@ describe('request', () => {
     await ask('two');
     expect(bodyOf(0).conversationId).toBeUndefined();
     expect(bodyOf(1).conversationId).toBe('c1');
+    fetch.mockRestore();
+  });
+});
+
+describe('pivot mode', () => {
+  const section = (ids: string[]) => ({
+    type: ['object', 'null'],
+    properties: { groupColIds: { type: 'array', items: { enum: ids } } },
+  });
+  const outside = {
+    type: 'object',
+    required: ['sort', 'pivot', 'rowGroup'],
+    properties: { sort: { type: 'object' }, pivot: section(['plan']), rowGroup: section(['plan']) },
+  };
+  // AG Grid 36.3.0 in pivot mode with enablePivot and enableRowGroup set per column.
+  const inside = {
+    type: 'object',
+    required: ['sort'],
+    properties: { sort: { type: 'object', description: 'pivot result columns' } },
+  };
+  const pivoted = () => ({ pivot: { pivotMode: true, pivotColIds: ['plan'] } });
+
+  test('sends the pivot and row-group sections read before pivot mode, so it can be left', async () => {
+    const fetch = mockFetch();
+    const { ask, grid } = setup();
+    grid.schema = outside;
+    await ask('split by plan');
+    grid.schema = inside;
+    grid.state = pivoted();
+    await ask('turn the pivot off');
+    expect(bodyOf(1).schema).toEqual({
+      type: 'object',
+      required: ['sort', 'pivot', 'rowGroup'],
+      properties: {
+        sort: { type: 'object', description: 'pivot result columns' },
+        pivot: outside.properties.pivot,
+        rowGroup: outside.properties.rowGroup,
+      },
+    });
+    fetch.mockRestore();
+  });
+
+  test('replaces the sections AG builds from the pivot result columns', async () => {
+    const fetch = mockFetch();
+    const { ask, grid } = setup();
+    grid.schema = outside;
+    await ask('one');
+    grid.schema = {
+      ...inside,
+      required: ['sort', 'pivot'],
+      properties: { ...inside.properties, pivot: section(['pivot_plan_Pro_revenue']) },
+    };
+    grid.state = pivoted();
+    await ask('two');
+    expect(bodyOf(1).schema).toMatchObject({
+      required: ['sort', 'pivot', 'rowGroup'],
+      properties: { pivot: outside.properties.pivot, rowGroup: outside.properties.rowGroup },
+    });
+    fetch.mockRestore();
+  });
+
+  test("sends the grid's own schema outside pivot mode, and in it when nothing was read before", async () => {
+    const fetch = mockFetch();
+    const { ask, grid } = setup();
+    grid.schema = inside;
+    grid.state = pivoted();
+    await ask('one');
+    expect(bodyOf(0).schema).toEqual(inside);
+    grid.schema = outside;
+    grid.state = {};
+    await ask('two');
+    expect(bodyOf(1).schema).toEqual(outside);
+    fetch.mockRestore();
+  });
+
+  test('names only the columns the grid has now and that still allow grouping or pivoting', async () => {
+    const fetch = mockFetch();
+    const { ask, grid } = setup();
+    const lists = {
+      ...outside,
+      properties: {
+        ...outside.properties,
+        pivot: {
+          type: ['object', 'null'],
+          properties: {
+            pivotColIds: { type: 'array', items: { enum: ['owner', 'plan', 'region'] } },
+          },
+        },
+        rowGroup: section(['owner', 'plan', 'region']),
+      },
+    };
+    grid.columns = {
+      owner: { rowGroup: true, pivot: true },
+      plan: { rowGroup: true, pivot: true },
+      region: { rowGroup: true, pivot: true },
+    };
+    grid.schema = lists;
+    await ask('one');
+    // In pivot mode region is removed, plan may no longer group and owner may no longer pivot.
+    grid.columns = {
+      owner: { rowGroup: true, pivot: false },
+      plan: { rowGroup: false, pivot: true },
+    };
+    grid.schema = inside;
+    grid.state = pivoted();
+    await ask('two');
+    expect(bodyOf(1).schema).toMatchObject({
+      properties: {
+        pivot: { properties: { pivotColIds: { items: { enum: ['plan'] } } } },
+        rowGroup: { properties: { groupColIds: { items: { enum: ['owner'] } } } },
+      },
+    });
+    // With none left, only an empty list fits, which still turns the pivot off.
+    grid.columns = {};
+    grid.state = pivoted();
+    await ask('three');
+    expect(bodyOf(2).schema).toMatchObject({
+      properties: {
+        pivot: { properties: { pivotColIds: { type: 'array', items: {}, maxItems: 0 } } },
+        rowGroup: { properties: { groupColIds: { type: 'array', items: {}, maxItems: 0 } } },
+      },
+    });
+    fetch.mockRestore();
+  });
+
+  test('never adds a section the schema options left out', async () => {
+    const fetch = mockFetch();
+    const { ask, grid } = setup({ schema: { exclude: ['pivot', 'rowGroup'] } });
+    grid.schema = SCHEMA;
+    await ask('one');
+    grid.state = pivoted();
+    await ask('two');
+    expect(bodyOf(1).schema).toEqual({ ...SCHEMA, required: [] });
     fetch.mockRestore();
   });
 });
