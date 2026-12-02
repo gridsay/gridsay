@@ -11,8 +11,8 @@ table. See [gridsay.com](https://gridsay.com).
 | Package | For | Status |
 |---|---|---|
 | [`@gridsay/mui-x-data-grid`](packages/mui-x-data-grid) | MUI X Data Grid Premium AI Assistant | Served |
-| [`@gridsay/tanstack-table`](packages/tanstack-table) | TanStack Table v9, with a React hook at `@gridsay/tanstack-table/react` | Served |
-| [`@gridsay/ag-grid`](packages/ag-grid) | AG Grid's AI Toolkit (Enterprise) | Early access: the endpoint answers today and uses your credits, but is not supported yet; its behaviour and price may change |
+| [`@gridsay/tanstack-table`](packages/tanstack-table) | TanStack Table v9, with a React hook at `@gridsay/tanstack-table/react` | [Status](https://gridsay.com/features#status) |
+| [`@gridsay/ag-grid`](packages/ag-grid) | AG Grid's AI Toolkit (Enterprise) | [Status](https://gridsay.com/features#status) |
 | [`@gridsay/core`](packages/core) | What the table packages share: `GridsayError`, the error sentences, the wire types | Used by the packages above |
 | [`@gridsay/cli`](packages/cli) | The `gridsay` command: signs in through your browser, creates a secret key, writes it to `.env.local` and adds the server route to a Next.js app | Not published yet |
 
@@ -25,7 +25,7 @@ their APIs may change before 1.0.
 |---|---|---|
 | [`examples/mui-x-data-grid`](examples/mui-x-data-grid) | `DataGridPremium` with the AI Assistant, answered through a Next.js route | Commercial: your own MUI X licence, or MUI's watermark shows |
 | [`examples/tanstack-table`](examples/tanstack-table) | A TanStack Table with a question box and undo | None (MIT) |
-| [`examples/ag-grid`](examples/ag-grid) | AG Grid Enterprise with an ask panel, history and undo | Commercial: your own AG Grid licence, or AG Grid's watermark shows. Early access |
+| [`examples/ag-grid`](examples/ag-grid) | AG Grid Enterprise with an ask panel, history and undo | Commercial: your own AG Grid Enterprise licence (testing on your own machine needs none) |
 
 Each example is a Next.js app. It needs a Gridsay **secret** key in `.env.local`
 (see its `.env.example`) and runs with `pnpm dev` from its directory. Its server route refuses
@@ -56,13 +56,12 @@ Not in 0.1.0, and planned without a date:
 
 - The answer's `meta` (the questions left, when the quota resets), typed and returned.
 - A timeout, or an `AbortSignal`, for a question.
-- A way to start a new conversation (`reset()`) in the TanStack Table and AG Grid packages.
-- The React hook's `error`, which can outlive the question it describes.
 - One `undo` across the packages: today it is synchronous in `@gridsay/tanstack-table` and
   returns a promise in `@gridsay/ag-grid`.
 
-Not affiliated with or endorsed by MUI or AG Grid. MUI and AG Grid are trademarks of their
-respective owners.
+AG Grid is a trademark of AG Grid Ltd. Gridsay is an independent product, not affiliated with,
+sponsored or endorsed by AG Grid Ltd. Nor is it affiliated with, sponsored or endorsed by MUI or
+TanStack; their names belong to their owners.
 
 ## Licence
 
