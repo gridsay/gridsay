@@ -82,11 +82,12 @@ describe('init on a Next.js App Router project', () => {
       expect(read(root, `app/api/${info.route}/authorize.${extension}`)).toContain(
         'if (isDevelopment()) return null;',
       );
-      // The package is installed with the project's own package manager; not on npm yet.
-      expect(harness.installs).toEqual([
-        manager === 'npm' ? ['npm', 'install', info.package] : [manager, 'add', info.package],
-      ]);
-      expect(output.install).toMatchObject({ status: 'not_published' });
+      // The install runs the project's code, so it is not run: its exact command is a next step.
+      const command =
+        manager === 'npm' ? `npm install ${info.package}` : `${manager} add ${info.package}`;
+      expect(harness.installs).toEqual([]);
+      expect(output.install).toEqual({ command, status: 'not_run' });
+      expect(output.nextSteps[0]).toMatchObject({ id: 'install', code: command });
       expect(harness.stdout).toBe(`${JSON.stringify(output)}\n`);
       // What is left, for an agent to apply.
       expect(output.nextSteps.map((step) => step.id)).toEqual([
@@ -148,13 +149,16 @@ describe('init and an existing env file', () => {
     });
     harness = createHarness({ cwd: root });
     harness.secrets.add('sk_gs_existing_value');
-    expect(await harness.run('init', '--json', '--yes', '--no-install')).toBe(0);
+    expect(await harness.run('init', '--json', '--yes')).toBe(0);
     const output = initOutput();
     expect(output.variables).toEqual({ GRIDSAY_URL: 'keep', GRIDSAY_SECRET_KEY: 'keep' });
     expect(output.key).toBeNull();
     expect(read(root, '.env.local')).toBe(env);
     expect(harness.requests).toEqual([]);
-    expect(output.install).toEqual({ command: null, status: 'skipped' });
+    expect(output.install).toEqual({
+      command: 'npm install @gridsay/mui-x-data-grid',
+      status: 'not_run',
+    });
   });
 
   test('with --force: replaces both and says the old key still works', async () => {
@@ -168,7 +172,7 @@ describe('init and an existing env file', () => {
     });
     await signedIn(root);
     harness.secrets.add('sk_gs_old_value_1');
-    expect(await harness.run('init', '--yes', '--force', '--no-install')).toBe(0);
+    expect(await harness.run('init', '--yes', '--force')).toBe(0);
     expect(read(root, '.env.local')).toBe(
       `GRIDSAY_SECRET_KEY=${createdKey()}\nOTHER=1\nGRIDSAY_URL=${GATEWAY}\n`,
     );
@@ -184,7 +188,7 @@ describe('init and an existing env file', () => {
       },
     });
     await signedIn(root);
-    expect(await harness.run('init', '--json', '--yes', '--no-install')).toBe(0);
+    expect(await harness.run('init', '--json', '--yes')).toBe(0);
     expect(read(root, '.env.local')).toBe(
       `DATABASE_URL=postgres://x\nGRIDSAY_SECRET_KEY=${createdKey()}\n\n# Gridsay, written by gridsay init. Server only: never commit this file.\nGRIDSAY_URL=${GATEWAY}\n`,
     );
@@ -198,9 +202,7 @@ describe('init and an existing env file', () => {
     git(root, 'add', '.env');
     git(root, 'commit', '-q', '-m', 'env');
     await signedIn(root);
-    expect(await harness.run('init', '--json', '--yes', '--no-install', '--env-file', '.env')).toBe(
-      7,
-    );
+    expect(await harness.run('init', '--json', '--yes', '--env-file', '.env')).toBe(7);
     expect(harness.json()).toMatchObject({ ok: false, code: 'env_not_ignored' });
     expect(harness.requests.filter((request) => request.path === '/api/cli/keys')).toEqual([]);
     expect(read(root, '.env')).toBe('A=1\n');
@@ -209,9 +211,7 @@ describe('init and an existing env file', () => {
   test('outside the project: refused', async () => {
     const root = fixture({ dependencies: { ...NEXT, '@mui/x-data-grid-premium': '9.18.0' } });
     harness = createHarness({ cwd: root });
-    expect(
-      await harness.run('init', '--json', '--yes', '--no-install', '--env-file', '../.env'),
-    ).toBe(2);
+    expect(await harness.run('init', '--json', '--yes', '--env-file', '../.env')).toBe(2);
     expect(harness.json()).toMatchObject({ code: 'unsafe_path' });
   });
 
@@ -221,7 +221,7 @@ describe('init and an existing env file', () => {
       git: false,
     });
     await signedIn(root);
-    expect(await harness.run('init', '--json', '--yes', '--no-install')).toBe(0);
+    expect(await harness.run('init', '--json', '--yes')).toBe(0);
     expect(read(root, '.gitignore')).toBe('/.env.local\n');
   });
 });
@@ -239,7 +239,7 @@ describe('init asks, or requires flags', () => {
       changed: false,
       key: null,
       gitignore: { added: '/.env.local' },
-      install: { command: 'pnpm add @gridsay/ag-grid', status: 'planned' },
+      install: { command: 'pnpm add @gridsay/ag-grid', status: 'not_run' },
     });
     expect(output.notes.join(' ')).toContain('early access');
     expect(harness.requests).toEqual([]);
@@ -262,20 +262,25 @@ describe('init asks, or requires flags', () => {
     expect(existsSync(path.join(root, '.gitignore'))).toBe(false);
   });
 
-  test('non-interactive and no lockfile: needs --package-manager, or --no-install', async () => {
+  test('no lockfile: running the package manager needs --package-manager', async () => {
     const root = fixture({ dependencies: { ...NEXT, 'ag-grid-enterprise': '36.0.0' } });
     harness = createHarness({ cwd: root });
-    expect(await harness.run('init', '--json', '--dry-run')).toBe(2);
+    expect(await harness.run('init', '--json', '--dry-run')).toBe(0);
+    expect(initOutput().nextSteps[0]?.detail).toContain("your package manager's equivalent");
+    expect(await harness.run('init', '--json', '--dry-run', '--run-package-manager')).toBe(2);
     expect(harness.json()).toMatchObject({ code: 'choice_required' });
-    expect(await harness.run('init', '--json', '--dry-run', '--no-install')).toBe(0);
-    expect(await harness.run('init', '--json', '--dry-run', '--package-manager', 'bun')).toBe(0);
-    expect(initOutput().install.command).toBe('bun add @gridsay/ag-grid');
+    const flags = ['--run-package-manager', '--package-manager', 'bun'];
+    expect(await harness.run('init', '--json', '--dry-run', ...flags)).toBe(0);
+    expect(initOutput().install).toEqual({
+      command: 'bun add @gridsay/ag-grid',
+      status: 'planned',
+    });
   });
 
   test('not signed in, non-interactive: exits 3 before writing anything', async () => {
     const root = fixture({ dependencies: { ...NEXT, '@mui/x-data-grid-premium': '9.18.0' } });
     harness = createHarness({ cwd: root });
-    expect(await harness.run('init', '--json', '--yes', '--no-install')).toBe(3);
+    expect(await harness.run('init', '--json', '--yes')).toBe(3);
     expect(harness.json()).toMatchObject({ code: 'not_signed_in' });
     expect(existsSync(path.join(root, '.gitignore'))).toBe(false);
     expect(existsSync(path.join(root, 'app/api'))).toBe(false);
@@ -297,7 +302,7 @@ describe('init asks, or requires flags', () => {
     harness = createHarness({ cwd: root });
     harness.ctx.interactive = true;
     harness.state.answers = ['n'];
-    expect(await harness.run('init', '--no-install')).toBe(0);
+    expect(await harness.run('init')).toBe(0);
     expect(harness.stdout).toContain('Nothing was changed.');
     expect(existsSync(path.join(root, '.gitignore'))).toBe(false);
   });
@@ -314,10 +319,10 @@ describe('init asks, or requires flags', () => {
     });
     harness = createHarness({ cwd: root });
     harness.secrets.add('sk_gs_existing_value');
-    expect(await harness.run('init', '--json', '--yes', '--no-install')).toBe(0);
+    expect(await harness.run('init', '--json', '--yes')).toBe(0);
     expect(initOutput().files.map((file) => file.action)).toEqual(['create', 'keep', 'create']);
     expect(read(root, 'app/api/ai-assistant/authorize.ts')).toBe('export const mine = true;\n');
-    expect(await harness.run('init', '--json', '--yes', '--no-install')).toBe(0);
+    expect(await harness.run('init', '--json', '--yes')).toBe(0);
     expect(initOutput().files.map((file) => file.action)).toEqual([
       'unchanged',
       'keep',

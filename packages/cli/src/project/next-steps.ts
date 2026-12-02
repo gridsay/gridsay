@@ -13,15 +13,16 @@ export function nextSteps(options: {
   authorizeFile: string;
   envFile: string;
   envWritten: boolean;
-  install: { command: string; done: boolean } | null;
+  /** The install command, when init did not run it; null when the package is installed. */
+  install: { command: string; managerKnown: boolean } | null;
 }): NextStep[] {
   const { table } = options;
   const steps: NextStep[] = [];
-  if (options.install && !options.install.done)
+  if (options.install)
     steps.push({
       id: 'install',
       title: `Install ${table.package}`,
-      detail: `Run this in the project once ${table.package} is on npm.`,
+      detail: `${options.install.managerKnown ? 'Run this in the project' : "Run this in the project, or your package manager's equivalent"}. init does not run it: the package manager runs the project's own code. ${table.package} is not on npm yet; until it is, this fails.`,
       code: options.install.command,
       language: 'sh',
     });

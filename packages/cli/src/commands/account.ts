@@ -8,6 +8,7 @@ import {
 } from '../contract/cli-auth';
 import type { CredentialStore } from '../credentials';
 import { CliError } from '../errors';
+import { externalText } from '../external';
 import type { Printer } from '../output';
 import {
   currentSession,
@@ -83,16 +84,19 @@ export async function login(
   }
   showSignIn(ctx, printer, pending, !flags.noOpen && !flags.continue);
   const session = await waitForApproval(ctx, api, printer, store, pending, timeout);
-  printer.say(
-    `Signed in to ${session.organization.name} as ${session.user.email} until ${formatTime(session.expiresAt)}.`,
-  );
+  printer.say(`Signed in until ${formatTime(session.expiresAt)}.`);
+  printer.sayExternal(`Organization (from ${api.host})`, session.organization.name);
+  printer.sayExternal(`Account (from ${api.host})`, session.user.email);
   printer.result({
     ok: true,
     command: 'login',
     status: 'approved',
-    organization: session.organization,
-    user: { email: session.user.email },
+    organization: { id: externalText(session.organization.id, 64) },
     expiresAt: session.expiresAt,
+    external: {
+      organizationName: externalText(session.organization.name),
+      userEmail: externalText(session.user.email),
+    },
   });
 }
 
@@ -101,15 +105,21 @@ export async function whoami({ ctx, printer, api, store }: Tools) {
   const me = await withSession(store, session, (token) =>
     api.call({ method: 'GET', path: '/api/cli/me', token }, cliSessionSchema),
   );
-  printer.say(`Signed in to ${me.organization.name} as ${me.user.email}`);
-  printer.say(`until ${formatTime(me.expiresAt)}, to ${me.scopes.join(', ')}.`);
+  printer.say(`Signed in until ${formatTime(me.expiresAt)}, to ${me.scopes.join(', ')}.`);
+  printer.sayExternal(`Organization (from ${api.host})`, me.organization.name);
+  printer.sayExternal(`Account (from ${api.host})`, me.user.email);
   printer.result({
     ok: true,
     command: 'whoami',
-    user: me.user,
-    organization: me.organization,
+    user: { id: externalText(me.user.id, 64) },
+    organization: { id: externalText(me.organization.id, 64) },
     scopes: me.scopes,
     expiresAt: me.expiresAt,
+    external: {
+      userName: externalText(me.user.name),
+      userEmail: externalText(me.user.email),
+      organizationName: externalText(me.organization.name),
+    },
   });
 }
 
@@ -118,12 +128,20 @@ export async function keys({ ctx, printer, api, store }: Tools) {
   const list = await withSession(store, session, (token) =>
     api.call({ method: 'GET', path: '/api/cli/keys', token }, cliKeyListSchema),
   );
-  if (list.keys.length === 0) printer.say('This organization has no API keys yet.');
-  for (const key of list.keys)
+  const shown = list.keys.map(({ name, ...key }) => ({
+    ...key,
+    id: externalText(key.id, 64),
+    start: key.start === null ? null : externalText(key.start, 16),
+    external: { name: externalText(name) },
+  }));
+  if (shown.length === 0) printer.say('This organization has no API keys yet.');
+  for (const key of shown) {
     printer.say(
-      `${key.name}  ${key.type}  ${key.start ?? ''}…  ${key.tier ?? '?'}  created ${key.createdAt.slice(0, 10)}`,
+      `- ${key.type} key ${key.start ?? ''}…, tier ${key.tier ?? 'unknown'}, created ${key.createdAt.slice(0, 10)}`,
     );
-  printer.result({ ok: true, command: 'keys', keys: list.keys });
+    printer.sayExternal(`Name (from ${api.host})`, key.external.name);
+  }
+  printer.result({ ok: true, command: 'keys', keys: shown });
 }
 
 export async function verify(
@@ -147,7 +165,12 @@ export async function verify(
   for (;;) {
     const setup = await withSession(store, session, (token) =>
       api.call(
-        { method: 'GET', path: `/api/cli/setup?since=${encodeURIComponent(since)}`, token },
+        {
+          method: 'GET',
+          path: `/api/cli/setup?since=${encodeURIComponent(since)}`,
+          token,
+          deadline,
+        },
         cliSetupSchema,
       ),
     );
@@ -161,14 +184,19 @@ export async function verify(
       });
       return;
     }
-    if (ctx.now() + 5000 > deadline) {
+    if (ctx.now() + 5000 >= deadline) {
       const refusal = setup.latestRefusal;
       throw new CliError(
         'timeout',
         refusal
-          ? `No question answered yet. The latest was refused at ${formatTime(refusal.createdAt)} (${refusal.status} ${refusal.code}): ${refusal.detail}`
+          ? `No question answered yet. The latest was refused at ${formatTime(refusal.createdAt)} with HTTP ${refusal.status} (${refusal.code}); the reason ${api.host} gives is below. Fix it, ask again, then run \`gridsay verify\` again.`
           : 'No question answered yet, and none refused. Check that your dev server runs and your grid calls the route, then run `gridsay verify` again.',
-        { latestRefusal: refusal },
+        {
+          external: {
+            from: api.host,
+            latestRefusal: refusal && { ...refusal, detail: externalText(refusal.detail) },
+          },
+        },
       );
     }
     await ctx.sleep(5000);

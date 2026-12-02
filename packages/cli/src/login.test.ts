@@ -21,9 +21,9 @@ describe('login', () => {
       ok: true,
       command: 'login',
       status: 'approved',
-      organization: { id: 'org_acme', name: 'Acme' },
-      user: { email: 'dev@example.com' },
+      organization: { id: 'org_acme' },
       expiresAt: '2026-12-02T11:00:05.000Z',
+      external: { organizationName: 'Acme', userEmail: 'dev@example.com' },
     });
     // The person sees the code and link even in JSON mode, on stderr.
     expect(harness.stderr).toContain(harness.userCode);
@@ -33,7 +33,8 @@ describe('login', () => {
     expect(readFileSync(file, 'utf8')).not.toContain('deviceCode');
 
     expect(await harness.run('whoami')).toBe(0);
-    expect(harness.stdout).toContain('Signed in to Acme as dev@example.com');
+    expect(harness.stdout).toContain('Organization (from localhost:8797): "Acme"');
+    expect(harness.stdout).toContain('Account (from localhost:8797): "dev@example.com"');
   });
 
   test('denied: exits 4 and keeps nothing', async () => {

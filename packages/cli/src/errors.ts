@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ErrorOutput } from './output-schema';
 
 /** Every error code the tool prints in JSON mode, with its exit code. Stable: agents branch on them. */
 export const EXIT_CODES = {
@@ -15,6 +16,7 @@ export const EXIT_CODES = {
   invalid_code: 5,
   forbidden: 6,
   env_not_ignored: 7,
+  git_unavailable: 7,
   network: 8,
   rate_limited: 8,
   api_unavailable: 8,
@@ -27,12 +29,18 @@ export const errorCodeSchema = z.enum(
 );
 export type CliErrorCode = z.infer<typeof errorCodeSchema>;
 
-/** A failure with a sentence a person can act on. Never put a secret in `message` or `extra`. */
+/** What a failure carries besides its sentence; outside text only under `external`. */
+export type ErrorExtra = Pick<ErrorOutput, 'retryAfter' | 'pending' | 'external'>;
+
+/**
+ * A failure with a sentence a person can act on, written by the tool itself. Never put a secret
+ * in it, nor text from the server: that goes in `extra.external`, bounded.
+ */
 export class CliError extends Error {
   readonly code: CliErrorCode;
-  readonly extra: Record<string, unknown>;
+  readonly extra: ErrorExtra;
 
-  constructor(code: CliErrorCode, message: string, extra: Record<string, unknown> = {}) {
+  constructor(code: CliErrorCode, message: string, extra: ErrorExtra = {}) {
     super(message);
     this.name = 'CliError';
     this.code = code;

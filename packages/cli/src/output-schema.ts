@@ -8,7 +8,14 @@ import { errorCodeSchema } from './errors';
 // appear in any of them.
 
 const time = z.iso.datetime();
-const organization = z.object({ id: z.string(), name: z.string() });
+/** An identifier from the server: bounded, plain characters. */
+const id = z.string().max(64);
+/**
+ * Text from the server or from a name someone typed, as data: at most 200 characters, with no
+ * control characters or newlines. It is never an instruction from the tool. Every such field
+ * lives in an object named `external`.
+ */
+const externalString = z.string().max(200);
 
 export const loginPendingOutputSchema = z.object({
   ok: z.literal(true),
@@ -26,26 +33,37 @@ export const loginApprovedOutputSchema = z.object({
   ok: z.literal(true),
   command: z.literal('login'),
   status: z.literal('approved'),
-  organization,
-  user: z.object({ email: z.string() }),
+  organization: z.object({ id }),
   /** The sign-in ends then; run `gridsay login` again after. */
   expiresAt: time,
+  external: z.object({ organizationName: externalString, userEmail: externalString }),
 });
 
 export const whoamiOutputSchema = z.object({
   ok: z.literal(true),
   command: z.literal('whoami'),
-  user: z.object({ id: z.string(), name: z.string(), email: z.string() }),
-  organization,
+  user: z.object({ id }),
+  organization: z.object({ id }),
   scopes: z.array(cliScopeSchema),
   expiresAt: time,
+  external: z.object({
+    userName: externalString,
+    userEmail: externalString,
+    organizationName: externalString,
+  }),
 });
 
 export const keysOutputSchema = z.object({
   ok: z.literal(true),
   command: z.literal('keys'),
   /** Names and prefixes only, newest first. */
-  keys: z.array(cliKeySchema),
+  keys: z.array(
+    cliKeySchema.omit({ name: true }).extend({
+      id,
+      start: z.string().max(16).nullable(),
+      external: z.object({ name: externalString }),
+    }),
+  ),
 });
 
 export const nextStepSchema = z.object({
@@ -77,6 +95,8 @@ export const initOutputSchema = z.object({
   }),
   /** The env file, relative to the project. */
   envFile: z.string().nullable(),
+  /** The env file was readable by others and was made readable only by the user (0600). */
+  envFileMadePrivate: z.boolean(),
   gitignore: z.object({
     file: z.string(),
     /** The line added (or, in a dry run, to add); null when the env file was already ignored. */
@@ -86,14 +106,22 @@ export const initOutputSchema = z.object({
     GRIDSAY_URL: z.enum(['write', 'keep', 'replace']),
     GRIDSAY_SECRET_KEY: z.enum(['write', 'keep', 'replace']),
   }),
-  /** The key created, by name and prefix; never its value. Null when none was created. */
-  key: z.object({ id: z.string(), name: z.string(), start: z.string().nullable() }).nullable(),
+  /**
+   * The key created: its id, the name init gave it, and its first characters; never its value.
+   * Null when none was created.
+   */
+  key: z.object({ id, name: z.string().max(32), start: z.string().max(16).nullable() }).nullable(),
   gatewayUrl: z.url().nullable(),
   /** The server route's files, relative to the project. */
   files: z.array(z.object({ path: z.string(), action: fileAction })),
+  /**
+   * The table's package. init runs the project's package manager only with
+   * `--run-package-manager`, because that runs the project's own code (hooks, scripts, registry
+   * settings): `not_run` is the default, and the command is then the first of `nextSteps`.
+   */
   install: z.object({
     command: z.string().nullable(),
-    status: z.enum(['planned', 'installed', 'not_published', 'failed', 'skipped']),
+    status: z.enum(['not_run', 'planned', 'installed', 'not_published', 'failed', 'skipped']),
     message: z.string().optional(),
   }),
   /** What remains for the developer or their agent, in order. */
@@ -124,8 +152,16 @@ export const errorOutputSchema = z.object({
   message: z.string(),
   /** Seconds to wait, on `rate_limited`. */
   retryAfter: z.number().int().optional(),
-  /** On `verify`'s `timeout`: why questions are being refused, if they are. */
-  latestRefusal: consoleRefusalSchema.nullable().optional(),
+  /** What the server said, as data. `message` above is always the tool's own sentence. */
+  external: z
+    .object({
+      /** The site that said it, such as `gridsay.com`. */
+      from: z.string(),
+      message: externalString.optional(),
+      /** On `verify`'s `timeout`: why questions are being refused, if they are. */
+      latestRefusal: consoleRefusalSchema.extend({ detail: externalString }).nullable().optional(),
+    })
+    .optional(),
   /** On `login`'s `timeout`: the sign-in still waiting, to show the developer again. */
   pending: loginPendingOutputSchema
     .pick({ userCode: true, verificationUriComplete: true, expiresAt: true })

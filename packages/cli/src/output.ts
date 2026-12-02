@@ -1,5 +1,6 @@
 import type { Context } from './context';
 import { CliError } from './errors';
+import { quoted } from './external';
 import type { ErrorOutput, Output } from './output-schema';
 
 /**
@@ -36,6 +37,11 @@ export class Printer {
     if (!this.json) this.#ctx.stdout.write(`${this.redact(text)}\n`);
   }
 
+  /** Outside text for a person, quoted under a label that says where it came from. */
+  sayExternal(label: string, value: string) {
+    this.say(`  ${label}: ${quoted(value)}`);
+  }
+
   /** A line a person must see in either mode (a warning, a sign-in code), on stderr. */
   notice(text: string) {
     this.#ctx.stderr.write(`${this.redact(text)}\n`);
@@ -69,7 +75,13 @@ export class Printer {
       };
       this.result(output);
     } else {
-      this.#ctx.stderr.write(`${this.redact(`Error: ${known.message}`)}\n`);
+      const lines = [`Error: ${known.message}`];
+      const external = known.extra.external;
+      if (external?.message)
+        lines.push(`  Message from ${external.from}: ${quoted(external.message)}`);
+      if (external?.latestRefusal)
+        lines.push(`  Reason from ${external.from}: ${quoted(external.latestRefusal.detail)}`);
+      this.#ctx.stderr.write(`${this.redact(lines.join('\n'))}\n`);
     }
     return known.exitCode;
   }

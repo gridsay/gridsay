@@ -1,60 +1,66 @@
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
-import { chmod, readFile, rename, stat, writeFile } from 'node:fs/promises';
-import path from 'node:path';
+import { lstatSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { CliError } from '../errors';
-import { isInside, toPosix } from '../paths';
+import { type Destination, destination, writePrivateFile } from '../safe-fs';
 
 export const VARIABLES = ['GRIDSAY_URL', 'GRIDSAY_SECRET_KEY'] as const;
 export type Variable = (typeof VARIABLES)[number];
 
 /** Values that only hold the place of a real one, as in the examples' .env.example. */
 const PLACEHOLDERS = new Set(['', 'your-secret-key', '""', "''"]);
+/** Names whose values are treated as secrets, so the tool never prints them. */
+const SECRET_NAME = /SECRET|KEY|TOKEN|PASSWORD|PASSWD|PRIVATE|CREDENTIAL|AUTH|DSN|DATABASE_URL/i;
 
 const lineOf = (name: string) => new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=(.*)$`);
+const anyLine = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/;
 
-/** The env file, resolved inside the project; refuses a path or link that leads out of it. */
-export function resolveEnvFile(root: string, requested: string | undefined) {
+/** The env file, inside the project, not a link. The name may hold only plain characters. */
+export function resolveEnvFile(root: string, requested: string | undefined): Destination {
   const relative = requested ?? '.env.local';
-  const absolute = path.resolve(root, relative);
-  const outside = () =>
-    new CliError(
-      'unsafe_path',
-      `${relative} is outside this project. Pass an --env-file inside ${root}.`,
+  if (!/^[\w./@+-]+$/.test(relative))
+    throw new CliError(
+      'usage',
+      '--env-file takes a path inside the project of letters, digits and . _ - / @ + only.',
     );
-  if (!isInside(root, absolute) || absolute === root) throw outside();
-  if (existsSync(absolute)) {
-    if (
-      lstatSync(absolute).isSymbolicLink() &&
-      !isInside(realpathSync(root), realpathSync(absolute))
-    )
-      throw outside();
-    if (!lstatSync(absolute).isFile() && !lstatSync(absolute).isSymbolicLink())
-      throw new CliError('unsafe_path', `${relative} is not a file.`);
-  }
-  if (!existsSync(path.dirname(absolute)))
-    throw new CliError('unsafe_path', `The folder for ${relative} does not exist.`);
-  return { absolute, relative: toPosix(path.relative(root, absolute)) };
+  return destination(root, relative);
 }
 
-/** Which of the variables already hold a real value. Never returns the values. */
-export async function readVariables(file: string): Promise<Record<Variable, boolean>> {
-  const text = existsSync(file) ? await readFile(file, 'utf8') : '';
+export type EnvContents = {
+  set: Record<Variable, boolean>;
+  /** Values that look secret, for the printer to redact; never printed or returned elsewhere. */
+  secrets: string[];
+};
+
+export async function readEnvFile(file: Destination): Promise<EnvContents> {
+  const text = file.exists ? await readFile(file.real, 'utf8') : '';
   const lines = text.split(/\r?\n/);
   const isSet = (name: Variable) =>
     lines.some((line) => {
       const match = line.match(lineOf(name));
       return match !== null && !PLACEHOLDERS.has((match[1] ?? '').trim());
     });
-  return { GRIDSAY_URL: isSet('GRIDSAY_URL'), GRIDSAY_SECRET_KEY: isSet('GRIDSAY_SECRET_KEY') };
+  const secrets = lines.flatMap((line) => {
+    const match = line.match(anyLine);
+    const value = (match?.[2] ?? '').trim().replace(/^(['"])(.*)\1$/, '$2');
+    return match && (SECRET_NAME.test(match[1] ?? '') || value.startsWith('sk_')) ? [value] : [];
+  });
+  return {
+    set: { GRIDSAY_URL: isSet('GRIDSAY_URL'), GRIDSAY_SECRET_KEY: isSet('GRIDSAY_SECRET_KEY') },
+    secrets,
+  };
 }
 
 /**
  * Sets the variables in the env file: replaces a variable's line where it is, else appends it.
- * Writes through a temporary file, so a failure leaves the old file whole; a new file is 0600.
+ * The file is rewritten readable only by the user. Returns the old mode when it was wider.
  */
-export async function writeVariables(file: string, values: Partial<Record<Variable, string>>) {
-  const exists = existsSync(file);
-  const text = exists ? await readFile(file, 'utf8') : '';
+export async function writeVariables(
+  root: string,
+  file: Destination,
+  values: Partial<Record<Variable, string>>,
+): Promise<number | null> {
+  const text = file.exists ? await readFile(file.real, 'utf8') : '';
+  const oldMode = file.exists ? lstatSync(file.real).mode & 0o777 : 0o600;
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text === '' ? [] : text.replace(/\r?\n$/, '').split(/\r?\n/);
   const appended: string[] = [];
@@ -69,10 +75,6 @@ export async function writeVariables(file: string, values: Partial<Record<Variab
     lines.push('# Gridsay, written by gridsay init. Server only: never commit this file.');
     lines.push(...appended);
   }
-  const target = exists ? realpathSync(file) : file;
-  const mode = exists ? (await stat(target)).mode & 0o777 : 0o600;
-  const temporary = `${target}.gridsay-${process.pid}.tmp`;
-  await writeFile(temporary, `${lines.join(newline)}${newline}`, { mode });
-  await chmod(temporary, mode);
-  await rename(temporary, target);
+  await writePrivateFile(root, file, `${lines.join(newline)}${newline}`);
+  return oldMode === 0o600 ? null : oldMode;
 }

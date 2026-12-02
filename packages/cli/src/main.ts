@@ -12,12 +12,13 @@ const HELP = `gridsay: connect a project to Gridsay (https://gridsay.com)
 Usage: gridsay <command> [flags]
 
   init      Set up this project: sign in if needed, create a secret key, write it to
-            .env.local, add the server route, install the table package, then print the
-            change to make in your grid component.
+            .env.local, add the server route, then print what is left: the install
+            command and the change to make in your grid component.
               --table mui-x|tanstack-table|ag-grid   --package-manager npm|pnpm|yarn|bun
               --env-file <file>   --name <key name>   --tier fast|standard|max|auto
-              --force (replace the variables if set)   --dry-run   --yes
-              --no-install   --no-open
+              --force (replace the variables if set)   --dry-run   --yes   --no-open
+              --run-package-manager (also install the table's package; this runs the
+                project's own code, so init does not do it unless asked)
   verify    Wait for the first answered question.   --timeout <s> (120)   --since <ISO time>
   login     Sign in through your browser.   --no-wait   --continue   --timeout <s> (600)
             --device-name <name>   --no-open
@@ -59,7 +60,7 @@ const COMMANDS = {
     force: { type: 'boolean' },
     'dry-run': { type: 'boolean' },
     yes: { type: 'boolean', short: 'y' },
-    'no-install': { type: 'boolean' },
+    'run-package-manager': { type: 'boolean' },
     'no-open': { type: 'boolean' },
   },
   verify: {
@@ -145,7 +146,7 @@ export async function main(argv: readonly string[], ctx: Context): Promise<numbe
           force: flag('force'),
           dryRun: flag('dry-run'),
           yes: flag('yes'),
-          noInstall: flag('no-install'),
+          runPackageManager: flag('run-package-manager'),
           noOpen: flag('no-open'),
         });
         break;

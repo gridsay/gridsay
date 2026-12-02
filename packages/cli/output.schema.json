@@ -63,27 +63,12 @@
           "type": "object",
           "properties": {
             "id": {
-              "type": "string"
-            },
-            "name": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 64
             }
           },
           "required": [
-            "id",
-            "name"
-          ],
-          "additionalProperties": false
-        },
-        "user": {
-          "type": "object",
-          "properties": {
-            "email": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "email"
+            "id"
           ],
           "additionalProperties": false
         },
@@ -91,6 +76,24 @@
           "type": "string",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "external": {
+          "type": "object",
+          "properties": {
+            "organizationName": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "userEmail": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "required": [
+            "organizationName",
+            "userEmail"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -98,8 +101,8 @@
         "command",
         "status",
         "organization",
-        "user",
-        "expiresAt"
+        "expiresAt",
+        "external"
       ],
       "additionalProperties": false
     },
@@ -118,19 +121,12 @@
           "type": "object",
           "properties": {
             "id": {
-              "type": "string"
-            },
-            "name": {
-              "type": "string"
-            },
-            "email": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 64
             }
           },
           "required": [
-            "id",
-            "name",
-            "email"
+            "id"
           ],
           "additionalProperties": false
         },
@@ -138,15 +134,12 @@
           "type": "object",
           "properties": {
             "id": {
-              "type": "string"
-            },
-            "name": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 64
             }
           },
           "required": [
-            "id",
-            "name"
+            "id"
           ],
           "additionalProperties": false
         },
@@ -165,6 +158,29 @@
           "type": "string",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "external": {
+          "type": "object",
+          "properties": {
+            "userName": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "userEmail": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "organizationName": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "required": [
+            "userName",
+            "userEmail",
+            "organizationName"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -173,7 +189,8 @@
         "user",
         "organization",
         "scopes",
-        "expiresAt"
+        "expiresAt",
+        "external"
       ],
       "additionalProperties": false
     },
@@ -194,10 +211,8 @@
             "type": "object",
             "properties": {
               "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 64
               },
               "type": {
                 "type": "string",
@@ -207,9 +222,14 @@
                 ]
               },
               "start": {
-                "type": [
-                  "string",
-                  "null"
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 16
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "tier": {
@@ -244,16 +264,29 @@
                     "type": "null"
                   }
                 ]
+              },
+              "external": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
               "id",
-              "name",
               "type",
               "start",
               "tier",
               "createdAt",
-              "lastUsedAt"
+              "lastUsedAt",
+              "external"
             ],
             "additionalProperties": false
           }
@@ -355,6 +388,9 @@
             "null"
           ]
         },
+        "envFileMadePrivate": {
+          "type": "boolean"
+        },
         "gitignore": {
           "type": "object",
           "properties": {
@@ -406,15 +442,22 @@
               "type": "object",
               "properties": {
                 "id": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 64
                 },
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 32
                 },
                 "start": {
-                  "type": [
-                    "string",
-                    "null"
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 16
+                    },
+                    {
+                      "type": "null"
+                    }
                   ]
                 }
               },
@@ -477,6 +520,7 @@
             "status": {
               "type": "string",
               "enum": [
+                "not_run",
                 "planned",
                 "installed",
                 "not_published",
@@ -558,6 +602,7 @@
         "changed",
         "project",
         "envFile",
+        "envFileMadePrivate",
         "gitignore",
         "variables",
         "key",
@@ -654,6 +699,7 @@
             "invalid_code",
             "forbidden",
             "env_not_ignored",
+            "git_unavailable",
             "network",
             "rate_limited",
             "api_unavailable",
@@ -669,58 +715,75 @@
           "minimum": -9007199254740991,
           "maximum": 9007199254740991
         },
-        "latestRefusal": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "status": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991
-                },
-                "code": {
-                  "type": "string",
-                  "enum": [
-                    "invalid_request",
-                    "invalid_api_key",
-                    "origin_not_allowed",
-                    "unauthorized",
-                    "unauthenticated_user",
-                    "forbidden",
-                    "not_found",
-                    "rate_limited",
-                    "quota_exceeded",
-                    "billing_limit_exceeded",
-                    "query_not_understood",
-                    "context_too_large",
-                    "upstream_unavailable",
-                    "internal_error",
-                    "version_conflict",
-                    "action_refused"
-                  ]
-                },
-                "createdAt": {
-                  "type": "string",
-                  "format": "date-time",
-                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
-                },
-                "detail": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "status",
-                "code",
-                "createdAt",
-                "detail"
-              ],
-              "additionalProperties": false
+        "external": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
             },
-            {
-              "type": "null"
+            "message": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "latestRefusal": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_request",
+                        "invalid_api_key",
+                        "origin_not_allowed",
+                        "unauthorized",
+                        "unauthenticated_user",
+                        "forbidden",
+                        "not_found",
+                        "rate_limited",
+                        "quota_exceeded",
+                        "billing_limit_exceeded",
+                        "query_not_understood",
+                        "context_too_large",
+                        "upstream_unavailable",
+                        "internal_error",
+                        "version_conflict",
+                        "action_refused"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "detail": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "code",
+                    "createdAt",
+                    "detail"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
-          ]
+          },
+          "required": [
+            "from"
+          ],
+          "additionalProperties": false
         },
         "pending": {
           "type": "object",

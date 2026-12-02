@@ -1,11 +1,12 @@
-import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { Context } from './context';
 import { cliAuthorizationSchema, cliTokenSchema } from './contract/cli-auth';
 import { CliError } from './errors';
 import { isInside } from './paths';
+import { realPathOf, writePrivateFile } from './safe-fs';
 
 // The sign-in token, kept between commands in one file only the user can read, outside every
 // project: $XDG_CONFIG_HOME/gridsay (default ~/.config/gridsay), or %APPDATA%\gridsay on Windows.
@@ -41,14 +42,38 @@ export function credentialsPath(ctx: Context): string {
   return path.join(base, 'gridsay', 'credentials.json');
 }
 
+/** The project and the git repository the command runs in, by real path. */
+function enclosingRoots(cwd: string): string[] {
+  const roots = new Set<string>();
+  let project = false;
+  let repository = false;
+  for (let directory = realpathSync(cwd); ; directory = path.dirname(directory)) {
+    if (!project && existsSync(path.join(directory, 'package.json'))) {
+      project = true;
+      roots.add(directory);
+    }
+    if (!repository && existsSync(path.join(directory, '.git'))) {
+      repository = true;
+      roots.add(directory);
+    }
+    if (path.dirname(directory) === directory) return [...roots];
+  }
+}
+
 export function createCredentialStore(ctx: Context, site: string) {
   const file = credentialsPath(ctx);
-  // The project is the folder init runs in: the one with package.json.
-  if (existsSync(path.join(ctx.cwd, 'package.json')) && isInside(ctx.cwd, file))
-    throw new CliError(
-      'unsafe_path',
-      `The config directory (${path.dirname(file)}) is inside this project, where the sign-in could be committed. Set XDG_CONFIG_HOME to a directory outside it.`,
-    );
+  const roots = enclosingRoots(ctx.cwd);
+  // Checked by real path, before every write too: a link could lead the folder into a repository.
+  const guard = () => {
+    const real = realPathOf(file);
+    if (roots.some((root) => isInside(root, real)))
+      throw new CliError(
+        'unsafe_path',
+        `The sign-in would be saved in ${path.dirname(real)}, inside this project or its git repository, where it could be committed. Set XDG_CONFIG_HOME to a folder outside it.`,
+      );
+    return real;
+  };
+  guard();
 
   async function load(): Promise<CredentialsFile> {
     const text = await readFile(file, 'utf8').catch(() => undefined);
@@ -74,10 +99,13 @@ export function createCredentialStore(ctx: Context, site: string) {
       return;
     }
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const temporary = `${file}.${process.pid}.tmp`;
-    await writeFile(temporary, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-    await rename(temporary, file);
-    if (ctx.platform !== 'win32') await chmod(file, 0o600);
+    const real = guard();
+    const directory = path.dirname(real);
+    await writePrivateFile(
+      directory,
+      { absolute: file, real, relative: path.basename(real), exists: existsSync(real) },
+      `${JSON.stringify(data, null, 2)}\n`,
+    );
   }
 
   return {

@@ -19,6 +19,8 @@ export type Context = {
   stdoutIsTTY: boolean;
   fetch: typeof fetch;
   now: () => number;
+  /** A signal that aborts after `ms`; bounds each request. */
+  abortAfter: (ms: number) => AbortSignal;
   sleep: (ms: number) => Promise<void>;
   run: (
     command: string,
@@ -29,6 +31,12 @@ export type Context = {
   openUrl: (url: string) => void;
 };
 
+/** The environment a child process gets: the tool's own, without any GRIDSAY_* variable. */
+export function childEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^gridsay_/i.test(name)));
+}
+
+/** Runs a command; its output is returned for the tool to inspect, never to print. */
 export function runCommand(
   command: string,
   args: readonly string[],
@@ -41,6 +49,7 @@ export function runCommand(
       cwd: options.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: options.timeoutMs,
+      env: childEnv(),
       // npm, pnpm and yarn are .cmd shims on Windows.
       shell: process.platform === 'win32',
     });
@@ -55,16 +64,17 @@ export function runCommand(
   });
 }
 
+/** The command that opens a link in the browser, without a shell that could read it as code. */
+export function opener(platform: NodeJS.Platform, url: string): [string, string[]] {
+  if (platform === 'darwin') return ['open', [url]];
+  if (platform === 'win32') return ['rundll32', ['url.dll,FileProtocolHandler', url]];
+  return ['xdg-open', [url]];
+}
+
 function openUrl(url: string) {
-  let command = 'xdg-open';
-  let args = [url];
-  if (process.platform === 'darwin') command = 'open';
-  if (process.platform === 'win32') {
-    command = 'cmd';
-    args = ['/c', 'start', '""', url];
-  }
+  const [command, args] = opener(process.platform, url);
   try {
-    const child = spawn(command, args, { stdio: 'ignore', detached: true });
+    const child = spawn(command, args, { stdio: 'ignore', detached: true, env: childEnv() });
     child.on('error', () => {});
     child.unref();
   } catch {
@@ -85,6 +95,7 @@ export function nodeContext(): Context {
     stdoutIsTTY: Boolean(process.stdout.isTTY),
     fetch: globalThis.fetch,
     now: Date.now,
+    abortAfter: (ms) => AbortSignal.timeout(ms),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     run: runCommand,
     async ask(question) {

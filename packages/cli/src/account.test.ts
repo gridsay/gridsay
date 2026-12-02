@@ -33,11 +33,12 @@ describe('verify', () => {
     expect(harness.json()).toMatchObject({
       ok: false,
       code: 'timeout',
-      latestRefusal: { status: 403, code: 'origin_not_allowed' },
+      external: { latestRefusal: { status: 403, code: 'origin_not_allowed' } },
     });
     expect(await harness.run('verify', '--timeout', '5')).toBe(10);
+    expect(harness.stderr).toContain('with HTTP 403 (origin_not_allowed)');
     expect(harness.stderr).toContain(
-      '(403 origin_not_allowed): Add http://localhost:3000 to the key’s allowed origins.',
+      'Reason from localhost:8797: "Add http://localhost:3000 to the key’s allowed origins."',
     );
   });
 
@@ -45,7 +46,7 @@ describe('verify', () => {
     harness = createHarness();
     await harness.signIn();
     expect(await harness.run('verify', '--json', '--timeout', '10')).toBe(10);
-    expect(harness.json()).toMatchObject({ code: 'timeout', latestRefusal: null });
+    expect(harness.json()).toMatchObject({ code: 'timeout', external: { latestRefusal: null } });
   });
 
   test('after the hour: exits 3 and forgets the token', async () => {
@@ -103,7 +104,7 @@ describe('whoami and keys', () => {
     harness = createHarness();
     await harness.signIn();
     expect(await harness.run('whoami', '--json')).toBe(0);
-    expect(harness.json()).toMatchObject({ organization: { name: 'Acme' } });
+    expect(harness.json()).toMatchObject({ external: { organizationName: 'Acme' } });
     expect(await harness.run('keys', '--json')).toBe(0);
     expect(harness.json()).toEqual({ ok: true, command: 'keys', keys: [] });
   });

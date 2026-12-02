@@ -117,8 +117,14 @@ export async function startSignIn(
       'invalid_response',
       `${api.host} sent a sign-in link to another site. Nothing was approved; do not open it.`,
     );
-  await store.savePending(started);
-  return started;
+  // Printed and opened as the URL parser writes them: no spaces, quotes or control characters.
+  const pending = {
+    ...started,
+    verificationUri: new URL(started.verificationUri).href,
+    verificationUriComplete: new URL(started.verificationUriComplete).href,
+  };
+  await store.savePending(pending);
+  return pending;
 }
 
 export function showSignIn(ctx: Context, printer: Printer, pending: PendingSignIn, open: boolean) {
@@ -166,11 +172,22 @@ export async function waitForApproval(
     let poll: CliTokenPoll;
     try {
       poll = await api.call(
-        { method: 'POST', path: '/api/cli/token', body: { deviceCode: pending.deviceCode } },
+        {
+          method: 'POST',
+          path: '/api/cli/token',
+          body: { deviceCode: pending.deviceCode },
+          deadline,
+        },
         cliTokenPollSchema,
       );
       failures = 0;
     } catch (error) {
+      if (error instanceof CliError && error.code === 'timeout')
+        throw new CliError(
+          'timeout',
+          `Still waiting for approval of ${pending.userCode}. Run \`gridsay login --continue\` to keep waiting.`,
+          stillPending,
+        );
       if (error instanceof CliError && error.code === 'network' && ++failures < NETWORK_RETRIES)
         continue;
       if (error instanceof CliError && error.code === 'rate_limited') {

@@ -40,13 +40,18 @@ export function createHarness(options: { cwd?: string; fake?: FakeCliAuthOptions
     /** Called after each sleep, with the fake: approve, deny or answer here. */
     onSleep: (_count: number) => {},
     /** Replaces the fake for matching paths: return a response, or throw to fail the network. */
-    intercept: (_path: string): Response | undefined => undefined,
-    /** What a package install answers. */
+    intercept: (
+      _path: string,
+      _signal: AbortSignal | null,
+    ): Response | Promise<Response> | undefined => undefined,
+    /** What a package install answers; it runs when the tool runs the package manager. */
     install: (): RunResult => ({
       code: 1,
       stdout: '',
       stderr: 'ERR_PNPM_FETCH_404  GET https://registry.npmjs.org/@gridsay%2fcli: Not Found - 404',
     }),
+    /** Makes every git command fail as if git were not installed. */
+    gitMissing: false,
     answers: [] as string[],
     /** Moves the clock by this share of each sleep; below 1 makes the tool poll too soon. */
     sleepShare: 1,
@@ -80,7 +85,7 @@ export function createHarness(options: { cwd?: string; fake?: FakeCliAuthOptions
       const request = new Request(input, init);
       const url = new URL(request.url);
       requests.push({ method: request.method, path: url.pathname });
-      const replaced = state.intercept(url.pathname);
+      const replaced = await state.intercept(url.pathname, init?.signal ?? null);
       const response = replaced ?? (await fake.fetch(request));
       const body: unknown = await response
         .clone()
@@ -97,6 +102,8 @@ export function createHarness(options: { cwd?: string; fake?: FakeCliAuthOptions
       return response;
     },
     now: () => clock,
+    // The clock is fake, so a request's time limit is cut to a few real milliseconds.
+    abortAfter: (ms: number) => AbortSignal.timeout(Math.min(ms, 20)),
     async sleep(ms) {
       sleeps.push(ms);
       clock += Math.round(ms * state.sleepShare);
@@ -104,6 +111,8 @@ export function createHarness(options: { cwd?: string; fake?: FakeCliAuthOptions
     },
     async run(command, args, runOptions) {
       // The developer's global excludes file would change what git ignores here.
+      if (command === 'git' && state.gitMissing)
+        return { code: null, stdout: '', stderr: 'spawn git ENOENT' };
       if (command === 'git')
         return runCommand(command, ['-c', 'core.excludesFile=/dev/null', ...args], runOptions);
       installs.push([command, ...args]);
