@@ -1,0 +1,30 @@
+{
+  "name": "@gridsay/example-mui-x-data-grid",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "predev": "turbo run build --filter=@gridsay/example-mui-x-data-grid^... --output-logs=errors-only",
+    "dev": "next dev --port 3200",
+    "build": "next build",
+    "start": "next start --port 3200",
+    "typecheck": "next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "@emotion/react": "11.14.0",
+    "@emotion/styled": "11.14.1",
+    "@gridsay/mui-x-data-grid": "workspace:*",
+    "@mui/material": "9.6.0",
+    "@mui/x-data-grid-premium": "9.18.0",
+    "@mui/x-license": "9.18.0",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}
