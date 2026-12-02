@@ -1,10 +1,10 @@
 'use client';
 
-import { useTableAssistant } from '@gridsay/tanstack-table/react';
+import { assistantColumn, useTableAssistant } from '@gridsay/tanstack-table/react';
 import { useTable } from '@tanstack/react-table';
 import { useState } from 'react';
 import { orders } from '../src/orders';
-import { assistantColumn, columns, describeView, features, suggestions } from '../src/table';
+import { columns, describeView, features, suggestions } from '../src/table';
 
 const money = new Intl.NumberFormat('en-IE', {
   style: 'currency',
@@ -18,7 +18,10 @@ export default function OrdersPage() {
     columns,
     data: orders,
     getRowId: (row) => row.id,
+    // Lets the assistant filter and sort every column.
     defaultColumn: assistantColumn,
+    // Groups the assistant makes show their orders at once and stay open after a later answer;
+    // by default TanStack folds them whenever the grouping or the filters change.
     initialState: { expanded: true },
     autoResetExpanded: false,
   });

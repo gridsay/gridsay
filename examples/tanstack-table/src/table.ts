@@ -1,8 +1,4 @@
-import {
-  type AssistantTable,
-  assistantColumn,
-  assistantGroupedRowModel,
-} from '@gridsay/tanstack-table';
+import { type AssistantTable, assistantGroupedRowModel } from '@gridsay/tanstack-table';
 import {
   columnFilteringFeature,
   columnGroupingFeature,
@@ -48,9 +44,6 @@ export const columns = helper.columns([
   helper.accessor('paid', { header: 'Paid', meta: { assistant: { type: 'boolean' } } }),
   helper.accessor('note', { header: 'Note' }),
 ]);
-
-// assistantColumn installs assistantFilter, assistantSort and the required empty-cell sort rule.
-export { assistantColumn };
 
 export function describeView(table: AssistantTable): string {
   const state = table.store.get();

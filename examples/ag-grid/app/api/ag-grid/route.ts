@@ -1,10 +1,13 @@
 import { loadEnv } from '../../../env';
+import { authorize } from './authorize';
 
 /**
  * Forwards the browser's request to Gridsay with your secret key and returns the answer as it came,
- * status included. Put your own sign-in check in front of it: every question spends credits.
+ * status included. Every question spends credits, so `authorize` runs first: see authorize.ts.
  */
 export async function POST(request: Request) {
+  const refused = await authorize(request);
+  if (refused) return refused;
   const env = loadEnv();
   if (!env) {
     console.error('[Gridsay] Set GRIDSAY_URL and GRIDSAY_SECRET_KEY in .env.local, then restart.');

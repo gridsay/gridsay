@@ -5,6 +5,14 @@ and a status line, using `@gridsay/tanstack-table`. The browser posts to the app
 `app/api/tanstack-table/route.ts`, which adds your secret key and forwards to the gateway. TanStack
 Table is MIT licensed; no grid licence is needed.
 
+## Before you deploy: add your sign-in check
+
+The route adds your **secret** key, so anyone who can reach it spends your credits. As shipped,
+`app/api/tanstack-table/authorize.ts` lets requests through only under `pnpm dev` and refuses every
+request anywhere else with a 401. Replace its body with your app's own sign-in check before you
+deploy; the file shows the two-line shape. `app/api/tanstack-table/route.test.ts` checks that a production
+request without the check never reaches Gridsay.
+
 ## Run it
 
 1. From the repository root: `pnpm install`.
@@ -20,8 +28,7 @@ Table is MIT licensed; no grid licence is needed.
    5. "Make a chart of orders by country": a sentence back, and the table unchanged.
    6. **Undo**: restores the view before the last applied answer.
 
-Each question costs credits on your key. Before you deploy anything like this, put your own sign-in
-check in front of the route.
+Each question costs credits on your key.
 
 ## Where to look
 
