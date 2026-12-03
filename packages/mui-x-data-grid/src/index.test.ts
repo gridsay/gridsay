@@ -738,6 +738,46 @@ describe('what the app gives is read once, inside the gate, and copied', () => {
   });
 });
 
+describe('of an option, only its value and label leave the browser, at most 500', () => {
+  const derived = () =>
+    JSON.stringify([
+      { field: 'name', type: 'string', examples: [] },
+      {
+        field: 'region',
+        type: 'singleSelect',
+        derivedFrom: 'country',
+        valueOptions: Array.from({ length: 501 }, (_, i) => ({
+          value: `v${i}`,
+          label: `Label ${i}`,
+          internalId: `secret-${i}`,
+        })),
+      },
+    ]);
+
+  test.each([
+    ['without apiRef', false],
+    ['with apiRef', true],
+  ])("MUI's context with a derived select, %s", async (_name, withRef) => {
+    const fetch = mockFetch();
+    const grid = fakeGrid();
+    await resolver(withRef ? { apiRef: { current: grid.api } } : {})('q', derived());
+    const context = JSON.parse(bodyOf().context) as { valueOptions?: object[] }[];
+    const options = context[1]?.valueOptions ?? [];
+    expect(options).toHaveLength(500);
+    for (const option of options) expect(Object.keys(option).sort()).toEqual(['label', 'value']);
+    expect(bodyOf().context).not.toContain('secret');
+    fetch.mockRestore();
+  });
+
+  test("MUI's context without option lists goes as the grid built it", async () => {
+    const fetch = mockFetch();
+    const context = JSON.stringify([{ field: 'name', type: 'string', examples: ['Ann'] }]);
+    await resolver()('q', context);
+    expect(bodyOf().context).toBe(context);
+    fetch.mockRestore();
+  });
+});
+
 describe('a grid whose private props the helper cannot read', () => {
   const rootPropsOf = (api: object) => {
     const symbol = Object.getOwnPropertySymbols(api)[0] as symbol;

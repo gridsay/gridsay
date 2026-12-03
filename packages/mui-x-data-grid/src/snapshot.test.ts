@@ -163,3 +163,37 @@ test('sends an active pivot instead of its grouping', () => {
     },
   });
 });
+
+test('columns and sorts the grid names after cell values when pivoting are not described', () => {
+  const { api, grid } = fakeGrid();
+  grid.columns = [
+    column('amount', { aggregable: false }),
+    column('row-alpha>->amount', { sortable: false }),
+    column('row-beta>->amount', { sortable: false }),
+  ];
+  api.state.pivoting.active = true;
+  api.state.pivoting.model = {
+    columns: [{ field: 'id' }],
+    rows: [],
+    values: [{ field: 'amount', aggFunc: 'sum' }],
+  } as never;
+  api.state.sorting.sortModel = [{ field: 'row-alpha>->amount', sort: 'desc' }] as never;
+  const snapshot = snapshotOf(api);
+  expect(JSON.stringify(snapshot)).not.toContain('row-');
+  expect(snapshot.columns).toEqual({ amount: { aggregable: false } });
+});
+
+test('a filter value holding objects or null is left out, not sent as text', () => {
+  const { api } = fakeGrid();
+  api.state.filter.filterModel = {
+    items: [
+      { field: 'name', operator: 'custom', value: [null, { id: 1 }] },
+      { field: 'name', operator: 'isAnyOf', value: ['a', 2] },
+    ],
+  } as never;
+  const snapshot = snapshotOf(api);
+  expect(JSON.stringify(snapshot)).not.toMatch(/object Object|null/);
+  expect(snapshot.state?.filters).toEqual([
+    { column: 'name', operator: 'isAnyOf', value: ['a', '2'] },
+  ]);
+});

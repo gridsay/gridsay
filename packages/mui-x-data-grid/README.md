@@ -11,8 +11,7 @@ npm install @gridsay/mui-x-data-grid
 MUI X Data Grid Premium is MUI's commercial product, not part of Gridsay's service. This helper is
 compatible with it: peer dependency `@mui/x-data-grid-premium` 9.18 or a later 9.x release
 (`^9.18.0`), tested with 9.18.0; other major versions are not tested. In a project on another
-version, such as 9.17 or a future 10.x, npm 7 and later stop the install with an `ERESOLVE` error;
-pnpm and yarn only warn. You need your own MUI X Premium licence; without one, MUI shows its
+version, such as 9.17 or a future 10.x, npm 7 and later stop the install with an `ERESOLVE` error, and so does pnpm with strict peer dependencies on; otherwise pnpm and yarn warn. Earlier versions, 9.17 included, are not supported. You need your own MUI X Premium licence; without one, MUI shows its
 watermark.
 
 ## What leaves the browser
@@ -21,15 +20,14 @@ With every question, the resolver posts to your `url`:
 
 - the question and the conversation id;
 - the column context the grid builds: each column's field, description, type and filter
-  operators, and the columns the grid derives for pivoting. Example values go only if you turn on
+  operators, and the columns the grid derives for pivoting. Pivoting on a column turns that column's values into column names (pivot on an id column, and the ids become column names), and the grid puts these names in its context even with data sampling off; the helper's own description leaves them out. Of any option list in this context, the helper sends only the first 500 options, and of each only its value and label. Example values go only if you turn on
   the grid's `allowAiAssistantDataSampling` (the grid then picks values from random rows) or write
   `examples` on a column;
 - with `apiRef`, the grid as it is now: the features you switched off (filtering, sorting,
   grouping, aggregation, pivoting, selection, and charts when no chart is active); per column,
-  the limits you set (`filterable`, `sortable`, `groupable`, `pivotable` or `aggregable` set to
-  `false`, and `availableAggregationFunctions`); for `singleSelect` and `multiSelect` columns
+  the limits you set (`filterable`, `sortable`, `groupable`, `pivotable` or `aggregable` set to `false`, and the names in `availableAggregationFunctions` as you wrote them); for `singleSelect` and `multiSelect` columns
   only, the value and label of each of the first 500 options, the same whether data sampling is
-  on or off; and the filters (with the values typed or picked in them), sorting, grouping,
+  on or off; and the filters (with the values typed or picked in them, when they are text, numbers, booleans or dates), sorting, grouping,
   aggregation and pivot;
 - `additionalContext`, `privateMode` and `referenceId`, when you set them;
 - in the headers: always `content-type: application/json` (your own `headers` can replace it),
@@ -98,7 +96,7 @@ The helper's own failures, each code exported as `<NAME>_CODE` beside its senten
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. |
 
-An error from the gateway keeps the gateway's own code, `status`, `retryAfter` and `detail`.
+An error from the gateway keeps the gateway's own code, `status`, `retryAfter` and `detail`; a 401 that names no code keeps its sentence, `status` and `detail` but not `retryAfter`.
 
 ## What changes compared with the stock resolver
 
@@ -118,8 +116,7 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - **Leaving pivot mode** no longer brings back the grouping and aggregation from before the pivot.
 - **A chart follow-up** keeps the aggregation it asked for.
 - **One prompt at a time.** A prompt sent while another is running on the same grid waits for it,
-  for a bounded time, then is sent anyway; every resolver created for the same grid shares that
-  line. If that time passes, both prompts are in flight and each answer is applied when it is ready,
+  for a bounded time, then is sent anyway; with `apiRef`, every resolver created for the same grid shares that line. If that time passes, both prompts are in flight and each answer is applied when it is ready,
   so the two can interleave. A failed prompt does not block the next one. The request itself has no
   time limit, as with MUI's own resolver; the helper's wait for a data source's rows ends after 15
   seconds. Each request carries exactly the conversation id the grid gave the prompt, as with MUI's
@@ -176,8 +173,7 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   prints the full warning, naming every part it could not read or change, followed by each error
   it caught, so you see your own stack. A part that first fails on a later question prints one
   short line (the package, the part, "skipped", and the error). A part already reported is never
-  reported again, so the output is bounded by the number of parts the helper touches, however
-  many questions are asked.
+  reported again, so the output is bounded by the number of parts the helper touches, however many questions are asked. One exception: an `apiRef` whose `current` throws when read is reported at once, before the question settles, in a full warning of its own.
 - **Reading your column definitions.** The helper reads your column definitions once, before the
   request, as MUI reads them: `valueOptions` called with `{ field }`, then `getOptionValue` and
   `getOptionLabel` once per option, each as a method of its column. If reading them throws, or the
@@ -188,7 +184,7 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   helper supports. A change that makes nothing fail, such as a prop that keeps its name but changes
   its meaning, is not noticed.
 
-## Limits
+## Known limits
 
 - Grid-wide switches (`disable…`, `rowSelection`, `rowGroupingColumnMode`, `dataSource`) are not
   in the grid's public API. The helper reads them from the grid's internal props, tested with
@@ -205,6 +201,21 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   500th, and options that `valueOptions` gives only for a row (it is called with `{ field }` only,
   as by MUI's own assistant).
 - The assistant cannot create, remove or change the type of a chart; it only fills the active one.
+- **Selecting the top rows** differs from MUI's own resolver: the helper selects the first rows that
+  pass the filters and are not group rows, even inside a collapsed group, where MUI's selects the
+  first visible rows, a group row included. The answer it returns, and the grid stores in the
+  conversation, has `select: -1` in place of the number asked for.
+- A chart's aggregation that you change by hand within half a second of an answer that set it is
+  put back to the answer's.
+- The description can be incomplete in three cases: an active filter whose operator needs no value
+  and is past the column's 64th operator is left out; an option whose label is over 255 characters
+  is left out and still counts toward the 500; an aggregation function name over 64 characters is
+  left out and still counts toward the 32.
+- The per-grid ordering holds when each grid has its own resolver and passes `apiRef`. Without
+  `apiRef`, one resolver shared by two grids makes each wait for the other, and two resolvers on
+  one grid do not wait for each other.
+- With no `additionalContext`, the request's `options` is `{}`, where MUI's own resolver sends
+  `additionalContext: ''`.
 - Requests use the browser's default credentials mode (cookies only for the same origin). Put a
   cross-origin route's credentials in `headers` or `getToken`.
 
@@ -240,8 +251,7 @@ exactly.
 
 **What this package promises.** It is tested with `@mui/x-data-grid-premium` 9.18.0. With that
 version, `apiRef` passed, callbacks of yours that do not throw, and any controlled state (such as
-`filterModel`) updated from the grid's change callbacks, an answer the panel shows as applied is
-what the grid shows. Without `apiRef` the helper cannot see the grid: an answer that leaves pivot
+`filterModel`) updated from the grid's change callbacks, an answer the panel shows as applied is what the grid shows, except a chart when no chart is active: the panel lists "Charts" among the applied changes, as with MUI's own resolver, while the grid has no chart to fill. Without `apiRef` the helper cannot see the grid: an answer that leaves pivot
 mode can be overwritten when the grid restores what it showed before the pivot. With controlled
 state your callbacks do not update, the grid keeps your state while the panel reports the answer
 applied. An error thrown by the grid or by your own callbacks during the helper's own steps (reading

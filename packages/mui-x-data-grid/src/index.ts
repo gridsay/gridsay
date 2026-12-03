@@ -11,7 +11,7 @@ import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/int
 import { Grid } from './boundary';
 import { type GridApi, gridWarning } from './grid';
 import { finish, oneAtATime, type PromptResolver, type Sent } from './queue';
-import { readSnapshot } from './snapshot';
+import { boundedContext, readSnapshot } from './snapshot';
 
 export {
   CONNECTION_FAILED_CODE,
@@ -150,7 +150,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     // Your `headers` and `getToken` first: the grid is described after them, with nothing awaited
     // between the description and the request.
     const headers = await requestHeaders(requestOptions);
-    const body: PromptRequest = { context, query, options: promptOptions };
+    const body: PromptRequest = { context: boundedContext(context), query, options: promptOptions };
     if (conversationId !== undefined) body.conversationId = conversationId;
     // Only while the grid is in the document; found detached at any access, the description is
     // dropped and the question goes out as from the grid's own resolver.

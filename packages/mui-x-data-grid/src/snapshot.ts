@@ -15,7 +15,10 @@ type State = NonNullable<GridSnapshot['state']>;
 
 const FUNCTIONS: string[] = ['avg', 'sum', 'min', 'max', 'size'];
 const isFunction = (fn: string): fn is AggregationFunction => FUNCTIONS.includes(fn);
-const isGenerated = (field: string) => field.startsWith('__') && field.endsWith('__');
+// When pivoting, the grid names its value columns after cell values joined by this separator.
+const PIVOT_SEPARATOR = '>->';
+const isGenerated = (field: string) =>
+  (field.startsWith('__') && field.endsWith('__')) || field.includes(PIVOT_SEPARATOR);
 
 /** A filter operator as copied from a column: what the helper needs, and nothing reachable. */
 type Operator = { value: unknown; requiresFilterValue: unknown };
@@ -117,6 +120,35 @@ function copyColumn(grid: Grid, column: Column): Copied | undefined {
   return { field, limits, operators };
 }
 
+/**
+ * MUI's column context with each option list cut to its first 500 options, each to its value and
+ * label: what else an app or `getPivotDerivedColumns` attaches to an option stays in the browser.
+ * A context with no option list goes exactly as the grid built it.
+ */
+export function boundedContext(context: string): string {
+  let columns: unknown;
+  try {
+    columns = JSON.parse(context);
+  } catch {
+    return context;
+  }
+  if (!Array.isArray(columns) || !columns.some((c) => isRecord(c) && 'valueOptions' in c)) {
+    return context;
+  }
+  return JSON.stringify(
+    columns.map((column) => {
+      if (!isRecord(column) || !('valueOptions' in column)) return column;
+      const { valueOptions, ...rest } = column;
+      if (!Array.isArray(valueOptions)) return rest;
+      const options = valueOptions.slice(0, OPTIONS).flatMap((option: unknown) => {
+        if (isRecord(option)) return [{ value: option.value, label: option.label }];
+        return ['string', 'number', 'boolean'].includes(typeof option) ? [option] : [];
+      });
+      return { ...rest, valueOptions: options };
+    }),
+  );
+}
+
 function toFilterValue(value: unknown): FilterValue | undefined {
   if (typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
@@ -130,14 +162,10 @@ function toFilterValue(value: unknown): FilterValue | undefined {
   return texts.every((text) => text !== undefined) ? (texts as string[]) : undefined;
 }
 
-/** A filter value as text, or undefined when it has none (`String` throws on some objects). */
+/** An element of a filter value as text, or undefined unless it is text, a number, a boolean or a date. */
 function toText(value: unknown): string | undefined {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value.toISOString();
-  try {
-    return String(value);
-  } catch {
-    return undefined;
-  }
+  return ['string', 'number', 'boolean'].includes(typeof value) ? String(value) : undefined;
 }
 
 function readFilters(

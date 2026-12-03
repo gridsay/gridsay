@@ -147,11 +147,16 @@ describe('what the README must say', () => {
     expect(text).toContain(
       "Example values go only if you turn on the grid's `allowAiAssistantDataSampling` (the grid then picks values from random rows) or write `examples` on a column;",
     );
-    expect(text).toContain('the filters (with the values typed or picked in them)');
+    expect(text).toContain(
+      'the filters (with the values typed or picked in them, when they are text, numbers, booleans or dates)',
+    );
     expect(text).toContain(
       'for `singleSelect` and `multiSelect` columns only, the value and label of each of the first 500 options, the same whether data sampling is on or off',
     );
     expect(text).toContain('The helper sends no rows, row ids or selection of its own.');
+    expect(text).toContain(
+      "Pivoting on a column turns that column's values into column names (pivot on an id column, and the ids become column names), and the grid puts these names in its context even with data sampling off; the helper's own description leaves them out. Of any option list in this context, the helper sends only the first 500 options, and of each only its value and label.",
+    );
   });
 
   test('MUI X is a compatible third-party table, with its tested version and licence', () => {
@@ -193,7 +198,7 @@ describe('what the README must say', () => {
       'A change that makes nothing fail, such as a prop that keeps its name but changes its meaning, is not noticed.',
     );
     expect(text).toContain(
-      'npm 7 and later stop the install with an `ERESOLVE` error; pnpm and yarn only warn.',
+      'npm 7 and later stop the install with an `ERESOLVE` error, and so does pnpm with strict peer dependencies on; otherwise pnpm and yarn warn. Earlier versions, 9.17 included, are not supported.',
     );
     expect(text).toContain(
       "the browser adds your cookies only when `url` is on the page's own origin",
@@ -217,7 +222,7 @@ describe('what the README must say', () => {
       expect(text).toContain(sentence);
     }
     expect(text).toContain(
-      "**What this package promises.** It is tested with `@mui/x-data-grid-premium` 9.18.0. With that version, `apiRef` passed, callbacks of yours that do not throw, and any controlled state (such as `filterModel`) updated from the grid's change callbacks, an answer the panel shows as applied is what the grid shows. Without `apiRef` the helper cannot see the grid: an answer that leaves pivot mode can be overwritten when the grid restores what it showed before the pivot. With controlled state your callbacks do not update, the grid keeps your state while the panel reports the answer applied. An error thrown by the grid or by your own callbacks during the helper's own steps (reading the grid, leaving pivot mode, selecting the top rows, keeping a chart's aggregation) is reported in the console and that step is skipped; when it is thrown while reading your column definitions, the question goes out without a description of the grid. While the grid applies the answer itself, an error from your callbacks (such as `onSortModelChange`) is the grid's: it stops the answer there, the panel shows its text, and the helper does not see it. On other grid versions the behaviour is best effort and failures are reported the same way; a change that makes nothing fail is not noticed.",
+      "**What this package promises.** It is tested with `@mui/x-data-grid-premium` 9.18.0. With that version, `apiRef` passed, callbacks of yours that do not throw, and any controlled state (such as `filterModel`) updated from the grid's change callbacks, an answer the panel shows as applied is what the grid shows, except a chart when no chart is active: the panel lists \"Charts\" among the applied changes, as with MUI's own resolver, while the grid has no chart to fill. Without `apiRef` the helper cannot see the grid: an answer that leaves pivot mode can be overwritten when the grid restores what it showed before the pivot. With controlled state your callbacks do not update, the grid keeps your state while the panel reports the answer applied. An error thrown by the grid or by your own callbacks during the helper's own steps (reading the grid, leaving pivot mode, selecting the top rows, keeping a chart's aggregation) is reported in the console and that step is skipped; when it is thrown while reading your column definitions, the question goes out without a description of the grid. While the grid applies the answer itself, an error from your callbacks (such as `onSortModelChange`) is the grid's: it stops the answer there, the panel shows its text, and the helper does not see it. On other grid versions the behaviour is best effort and failures are reported the same way; a change that makes nothing fail is not noticed.",
     );
     expect(text).not.toMatch(/messages may change|may change before 1\.0|follows the `@mui/);
   });
