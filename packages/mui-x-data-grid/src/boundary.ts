@@ -32,6 +32,7 @@ export const MEMBERS = [
   'setAggregationModel',
   'setPivotActive',
   'subscribeEvent',
+  'rootElementRef',
   'unsubscribe',
 ] as const;
 export type Member = (typeof MEMBERS)[number];
@@ -99,12 +100,75 @@ const isBoolean = (value: unknown): value is boolean => typeof value === 'boolea
  * once the grid is no longer the one on `apiRef`.
  */
 export class Grid {
+  /** The grid published `unmount` and no `rootMount` since. */
+  private unmounted = false;
+
   constructor(
     private readonly api: GridApi,
-    /** False once `apiRef` no longer points at this grid: it is then left alone. */
-    readonly mounted: () => boolean,
     private readonly failed: (failure: Failure) => void,
   ) {}
+
+  /**
+   * Whether the grid is gone, as it says itself: it published `unmount`, no `rootMount` followed,
+   * and its root element is no longer in the document. React's strict mode publishes `unmount`
+   * on a grid it mounts again: React 19 then attaches the root again (`rootMount`), and React 18
+   * never detaches it. A grid whose root cannot be read is taken at its `unmount`.
+   */
+  gone(): boolean {
+    if (!this.unmounted) return false;
+    try {
+      const ref = record(this.api.rootElementRef, 'rootElementRef');
+      if (!('current' in ref)) fail('rootElementRef.current');
+      const root = ref.current;
+      return !(isRecord(root) && root.isConnected === true);
+    } catch (error) {
+      this.failed({ member: 'rootElementRef', error });
+      return true;
+    }
+  }
+
+  /** False once the grid is gone: it is then left alone. */
+  readonly mounted = (): boolean => !this.gone();
+
+  /**
+   * Calls `onGone` once the grid is gone, decided a tick after its `unmount` so a strict-mode
+   * remount, which follows at once, is seen first. The returned function stops watching and
+   * leaves nothing behind: no listener, no timer.
+   */
+  watch(onGone: () => void): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const offs = [
+      this.use('subscribeEvent', (api) =>
+        api.subscribeEvent('unmount', () => {
+          this.unmounted = true;
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            timer = undefined;
+            if (this.gone()) onGone();
+          }, 0);
+        }),
+      ),
+      this.use('subscribeEvent', (api) =>
+        api.subscribeEvent('rootMount', () => {
+          this.unmounted = false;
+        }),
+      ),
+    ];
+    return () => {
+      clearTimeout(timer);
+      timer = undefined;
+      for (const off of offs) {
+        if (!off) continue;
+        try {
+          if (typeof off.value !== 'function') fail('the unsubscribe function');
+          off.value();
+        } catch (error) {
+          this.failed({ member: 'unsubscribe', error });
+        }
+      }
+      offs.length = 0;
+    };
+  }
 
   private use<T>(member: Member, call: (api: GridApi) => T): { value: T } | undefined {
     if (!this.mounted()) return undefined;

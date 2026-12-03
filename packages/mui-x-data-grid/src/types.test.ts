@@ -45,6 +45,7 @@ type Item<T extends readonly unknown[]> = T[number];
 // Code that takes the grid's type from the options keeps what MUI 9.18.0's types allow.
 const sameAsTheGrid = (api: Api) => {
   api.setRowSelectionModel({ type: 'exclude', ids: new Set(['a']) });
+  api.setRowSelectionModel({ type: 'include', ids: new Set(['a']) }, 'multipleRowsSelection');
   api.setPivotActive((previous) => !previous);
   api.state.rowGrouping.model.push('country');
   api.state.filter.filterModel.items.push({ field: 'country', operator: 'isAnyOf', value: [] });
@@ -72,13 +73,17 @@ const breaking = (api: Api, options: PromptResolverOptions, answer: PromptData) 
   api.getAllColumns()[0]?.getOptionValue?.('Sales').trim();
   // @ts-expect-error An answer's pivot is the whole model or `{}`, as Gridsay's `PromptData` says.
   const pivot: PromptData['pivoting'] = { rows: ['country'] };
+  const option = api.getAllColumns()[0]?.valueOptions;
+  const first = Array.isArray(option) ? option[0] : undefined;
+  // @ts-expect-error An object option is any object (MUI: `any` members): test `'label' in option`.
+  const optionLabel: unknown = typeof first === 'object' && first.label;
   // @ts-expect-error `logicOperator` reads as a string (MUI: its `GridLogicOperator` enum).
   const logic: GridLogicOperator | undefined = api.state.filter.filterModel.logicOperator;
   // @ts-expect-error A row node is `{ type }` only (MUI: the whole tree node).
   const depth: number | undefined = api.getRowNode('a')?.depth;
   // @ts-expect-error An option may be an explicit `undefined`: `in` no longer proves it is set.
   if ('publishableKey' in options) options.publishableKey.trim();
-  return [pivot, answer, logic, depth];
+  return [pivot, answer, logic, depth, optionLabel];
 };
 
 test("the package's own types fit the grid's onPrompt and apiRef", () => {

@@ -6,13 +6,9 @@ import { readSnapshot } from './snapshot';
 import { gridSnapshotSchema } from './snapshot-schema';
 
 const snapshotOf = (api: GridApi) => {
-  const grid = new Grid(
-    api,
-    () => true,
-    (failure) => {
-      throw failure.error;
-    },
-  );
+  const grid = new Grid(api, (failure) => {
+    throw failure.error;
+  });
   return readSnapshot(grid, grid.columns(), grid.switches());
 };
 

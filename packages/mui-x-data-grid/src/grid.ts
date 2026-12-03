@@ -53,10 +53,17 @@ export type GridApi = {
   getAllColumns: () => Column[];
   getSortedRowIds: () => RowId[];
   getRowNode: (id: RowId) => { type: string } | null;
-  setRowSelectionModel: (model: { type: 'include' | 'exclude'; ids: Set<RowId> }) => void;
+  setRowSelectionModel: (
+    model: { type: 'include' | 'exclude'; ids: Set<RowId> },
+    reason?: 'singleRowSelection' | 'multipleRowsSelection',
+  ) => void;
   setAggregationModel: (model: Record<string, string>) => void;
   setPivotActive: (active: boolean | ((prev: boolean) => boolean)) => void;
-  subscribeEvent: (event: 'rowsSet' | 'aggregationModelChange', handler: () => void) => () => void;
+  subscribeEvent: (
+    event: 'rowsSet' | 'aggregationModelChange' | 'unmount' | 'rootMount',
+    handler: () => void,
+  ) => () => void;
+  rootElementRef: { readonly current: { readonly isConnected: boolean } | null };
   state: {
     filter: {
       filteredRowsLookup: Record<RowId, false>;

@@ -1,4 +1,4 @@
-import { GridsayError, type PromptData } from '@gridsay/core';
+import type { PromptData } from '@gridsay/core';
 import type { Grid } from './boundary';
 import { adapt, type GridApi } from './grid';
 
@@ -15,65 +15,70 @@ export type PromptResolver = (
 /** An answer ready for the grid; `applied` settles once the helper's own changes are done. */
 export type Sent = { response: PromptData; applied: Promise<void> };
 
-type Send = (
-  query: string,
-  context: string,
-  conversationId: string | undefined,
-  api: GridApi | null,
-) => Promise<Sent>;
 type Call = { asked?: string | undefined; received?: string | undefined };
 
-/** `ask` rejects with this, code `UNMOUNTED_CODE`, when the grid was unmounted before its answer arrived. */
-export const UNMOUNTED = 'The grid was closed before this answer arrived.';
-export const UNMOUNTED_CODE = 'unmounted';
-
-/**
- * The answer for the grid, or a rejection when that grid is no longer the one on `apiRef`: the
- * grid applies a resolved answer itself, through its own change callbacks, which may set state
- * the next grid shares. So a late answer must never resolve.
- */
+/** The answer for the grid, adapted when there is a grid to adapt it to. */
 export async function finish(grid: Grid | null, data: PromptData): Promise<Sent> {
-  if (!grid) return { response: data, applied: Promise.resolve() };
-  const unmounted = () => new GridsayError(UNMOUNTED, { code: UNMOUNTED_CODE });
-  if (!grid.mounted()) throw unmounted();
-  const sent = await adapt(grid, data);
-  // Unmounted during the helper's own steps (leaving pivot mode waits for the grid).
-  if (!grid.mounted()) throw unmounted();
-  return sent;
+  return grid ? adapt(grid, data) : { response: data, applied: Promise.resolve() };
 }
 
-type Line = { api: GridApi | null; queue: Promise<unknown>; pending?: Call | undefined };
+/** One question, from the moment it is asked; it watches its grid while it waits in line. */
+export type Question = {
+  /** Sends it, once the questions before it on the same grid are done. */
+  run: (conversationId: string | undefined) => void;
+  /** The answer. Never settles for a question abandoned because its grid is gone. */
+  outcome: Promise<Sent>;
+  /** Always settles: answered and applied, failed, or abandoned. */
+  done: Promise<void>;
+};
+
+type Line = { queue: Promise<void>; pending?: Call | undefined };
 
 /**
- * One prompt at a time per grid, so a follow-up is sent after the previous answer is on the grid.
- * A new grid on the same `apiRef` starts its own line: it neither waits for the old grid's reply
- * nor joins its conversation.
+ * One prompt at a time per grid instance, so a follow-up is sent after the previous answer is on
+ * the grid. Lines are kept per instance, weakly: a grid that is gone takes its line with it.
  */
-export function oneAtATime(send: Send, grid: () => GridApi | null): PromptResolver {
-  let line: Line = { api: grid(), queue: Promise.resolve() };
+export function oneAtATime(
+  begin: (api: GridApi | null, query: string, context: string) => Question,
+  grid: () => GridApi | null,
+): PromptResolver {
+  const lines = new WeakMap<GridApi, Line>();
+  const unbound: Line = { queue: Promise.resolve() };
+  const lineOf = (api: GridApi | null) => {
+    if (!api) return unbound;
+    let line = lines.get(api);
+    if (!line) {
+      line = { queue: Promise.resolve() };
+      lines.set(api, line);
+    }
+    return line;
+  };
   return (query, context, conversationId) => {
     const api = grid();
-    if (api !== line.api) line = { api, queue: Promise.resolve() };
-    const own = line;
+    const own = lineOf(api);
+    const question = begin(api, query, context);
     const previous = { queue: own.queue, call: own.pending };
     const call: Call = { asked: conversationId };
     own.pending = call;
-    const result = previous.queue.then(async (): Promise<Sent> => {
+    own.queue = question.done;
+    void previous.queue.then(() => {
       // A prompt typed before the first answer of a new conversation belongs to that conversation.
       const prev = previous.call;
-      const id =
-        prev && prev.asked === conversationId ? (prev.received ?? conversationId) : conversationId;
-      const sent = await send(query, context, id, api);
-      call.received = sent.response.conversationId;
-      return sent;
+      question.run(
+        prev && prev.asked === conversationId ? (prev.received ?? conversationId) : conversationId,
+      );
     });
     // Once the answer is back the grid knows its conversation id, so a prompt sent without one
     // starts a new conversation, even while the helper is still applying the answer.
     const settle = () => {
       if (own.pending === call) own.pending = undefined;
     };
-    void result.then(settle, settle);
-    own.queue = result.then((sent) => sent.applied).catch(() => undefined);
-    return result.then((sent) => sent.response);
+    const outcome = question.outcome.then((sent) => {
+      call.received = sent.response.conversationId;
+      return sent;
+    });
+    void outcome.then(settle, settle);
+    void question.done.then(settle);
+    return outcome.then((sent) => sent.response);
   };
 }

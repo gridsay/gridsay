@@ -11,7 +11,7 @@ import {
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
 import { type Failure, Grid, type Member } from './boundary';
 import { type GridApi, gridWarning } from './grid';
-import { finish, oneAtATime, type PromptResolver, UNMOUNTED, UNMOUNTED_CODE } from './queue';
+import { finish, oneAtATime, type PromptResolver, type Question, type Sent } from './queue';
 import { readSnapshot } from './snapshot';
 
 export {
@@ -26,7 +26,7 @@ export {
   UNAUTHENTICATED_USER_CODE,
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
-export { type PromptResolver, UNMOUNTED, UNMOUNTED_CODE } from './queue';
+export type { PromptResolver } from './queue';
 
 export type PromptResolverOptions = {
   /** Where the prompt is posted: your own proxy route, or the Gridsay gateway. */
@@ -67,12 +67,13 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
   let holder: Failure[] | undefined;
   const owner = new Map<Member, Failure[]>();
 
-  async function send(
-    query: string,
-    context: string,
-    conversationId: string | undefined,
-    api: GridApi | null,
-  ) {
+  /**
+   * A question's life. Its grid is the API instance on `apiRef` when it is asked, whatever ref
+   * object reaches it later. When that grid is gone, the question is abandoned in silence: its
+   * request is aborted, nothing of a reply is applied, and its promise never settles, because the
+   * grid would show a rejection in the conversation the next grid may share.
+   */
+  function begin(api: GridApi | null, query: string, context: string): Question {
     const failures: Failure[] = [];
     const flush = () => {
       const mine = failures.filter((f) => owner.get(f.member) === failures);
@@ -92,38 +93,88 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
       }
     };
     const grid = api
-      ? new Grid(
-          api,
-          () => apiRef?.current === api,
-          (failure) => {
-            failures.push(failure);
-            if (!owner.has(failure.member)) owner.set(failure.member, failures);
-            holder ??= failures;
-          },
-        )
+      ? new Grid(api, (failure) => {
+          failures.push(failure);
+          if (!owner.has(failure.member)) owner.set(failure.member, failures);
+          holder ??= failures;
+        })
       : null;
-    try {
-      const body: PromptRequest = { context, query, options: promptOptions };
-      if (conversationId !== undefined) body.conversationId = conversationId;
-      // A grid unmounted while this question waited in line: refused before anything is sent.
-      if (grid && !grid.mounted()) throw new GridsayError(UNMOUNTED, { code: UNMOUNTED_CODE });
-      if (grid) {
-        const columns = grid.columns();
-        body.grid = readSnapshot(grid, columns, grid.switches());
-      }
-      const sent = await ask(body, grid);
-      return { ...sent, applied: sent.applied.finally(flush) };
-    } catch (error) {
+    const controller = new AbortController();
+    let answer: (sent: Sent) => void = () => {};
+    let refuse: (error: unknown) => void = () => {};
+    const outcome = new Promise<Sent>((resolve, reject) => {
+      answer = resolve;
+      refuse = reject;
+    });
+    let close: () => void = () => {};
+    const done = new Promise<void>((resolve) => {
+      close = resolve;
+    });
+    let ended = false;
+    let abandoned = false;
+    let stop: () => void = () => {};
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      stop();
       flush();
-      throw error;
-    }
+      close();
+      // Nothing of the question outlives it.
+      answer = () => {};
+      refuse = () => {};
+    };
+    const abandon = () => {
+      if (abandoned) return;
+      abandoned = true;
+      controller.abort();
+      end();
+    };
+    if (grid) stop = grid.watch(abandon);
+
+    return {
+      outcome,
+      done,
+      run(conversationId) {
+        // A grid gone while this question waited in line: dropped without being sent.
+        if (abandoned || grid?.gone()) return abandon();
+        ask(grid, query, context, conversationId, controller.signal).then(
+          (sent) => {
+            if (abandoned || grid?.gone()) return abandon();
+            answer(sent);
+            void sent.applied.finally(end);
+          },
+          (error: unknown) => {
+            if (abandoned || grid?.gone()) return abandon();
+            const thrown =
+              error instanceof GridsayError
+                ? error
+                : new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause: error });
+            refuse(thrown);
+            end();
+          },
+        );
+      },
+    };
   }
 
-  async function ask(body: PromptRequest, grid: Grid | null) {
+  async function ask(
+    grid: Grid | null,
+    query: string,
+    context: string,
+    conversationId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<Sent> {
+    const body: PromptRequest = { context, query, options: promptOptions };
+    if (conversationId !== undefined) body.conversationId = conversationId;
+    if (grid) {
+      const columns = grid.columns();
+      body.grid = readSnapshot(grid, columns, grid.switches());
+    }
     const init = {
       method: 'POST',
       headers: await requestHeaders(requestOptions),
       body: JSON.stringify(body),
+      signal,
     };
     let response: Response;
     try {
@@ -132,17 +183,8 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
       throw new GridsayError(CONNECTION_FAILED, { code: CONNECTION_FAILED_CODE, cause });
     }
     const data = await readResponse(response);
-    // Unmounted, or replaced, while the question was out: the helper no longer touches that grid.
     return finish(grid, data);
   }
 
-  // The grid shows a rejection's message as it is: what the page throws must not reach users.
-  return oneAtATime(
-    (query, context, conversationId, api) =>
-      send(query, context, conversationId, api).catch((cause: unknown) => {
-        if (cause instanceof GridsayError) throw cause;
-        throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
-      }),
-    () => apiRef?.current ?? null,
-  );
+  return oneAtATime(begin, () => apiRef?.current ?? null);
 }

@@ -53,6 +53,21 @@ function mockFetch() {
 const bodyOf = (index = 0): PromptRequest => JSON.parse(String(sent[index]?.init.body));
 const headersOf = (index = 0) => new Headers(sent[index]?.init.headers);
 const ticks = () => new Promise((resolve) => setTimeout(resolve, 10));
+/** Whether a promise settles within a few ticks: an abandoned question's never does. */
+const settles = async (promise: Promise<unknown>) => {
+  let settled = false;
+  void promise.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  await ticks();
+  await ticks();
+  return settled;
+};
 const resolver = (options: Partial<PromptResolverOptions> = {}) =>
   createPromptResolver({ url: '/api/ai-assistant', ...options });
 
@@ -703,7 +718,7 @@ describe('the one warning', () => {
       ],
     ]);
     release();
-    await expect(asked).rejects.toMatchObject({ code: 'unmounted' });
+    await asked;
     await ticks();
     expect(warn).toHaveBeenCalledTimes(2);
     const [message, ...thrown] = warn.mock.calls[1] ?? [];
@@ -881,12 +896,14 @@ describe('the grid changing or failing around an answer', () => {
     const onPrompt = resolver({ apiRef });
     const late = applied(onPrompt('group by country', '[]'));
     await ticks();
+    first.grid.unmount();
     apiRef.current = fakeGrid().api;
     await applied(onPrompt('show everything', '[]'));
     expect(shared.grouping).toEqual([]);
     release();
-    await expect(late).rejects.toMatchObject({ code: 'unmounted' });
+    expect(await settles(late)).toBe(false);
     expect(shared.grouping).toEqual([]);
+    expect(first.grid.listenerCount()).toBe(0);
     fetch.mockRestore();
   });
 
@@ -909,10 +926,11 @@ describe('the grid changing or failing around an answer', () => {
     const first = onPrompt('one', '[]');
     const second = onPrompt('two', '[]');
     await ticks();
-    apiRef.current = null;
+    grid.grid.unmount();
     release();
-    await expect(first).rejects.toMatchObject({ code: 'unmounted' });
-    await expect(second).rejects.toMatchObject({ code: 'unmounted' });
+    expect(await settles(first)).toBe(false);
+    expect(await settles(second)).toBe(false);
+    expect(grid.grid.listenerCount()).toBe(0);
     expect(reads).toBe(1);
     expect(sent).toHaveLength(1);
     fetch.mockRestore();
@@ -941,15 +959,13 @@ describe('the grid changing or failing around an answer', () => {
     const onPrompt = resolver({ apiRef });
     const asked = onPrompt('one', '[]');
     await ticks();
+    first.grid.unmount();
     const second = fakeGrid();
     failing(second);
     apiRef.current = second.api;
     await onPrompt('two', '[]');
-    await ticks();
-    expect(warn).not.toHaveBeenCalled();
     release();
-    await expect(asked).rejects.toMatchObject({ code: 'unmounted' });
-    await ticks();
+    expect(await settles(asked)).toBe(false);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]?.slice(1)).toEqual([firstError]);
     warn.mockRestore();
@@ -958,7 +974,7 @@ describe('the grid changing or failing around an answer', () => {
 });
 
 describe('a grid unmounted while a question is out', () => {
-  test('is not touched: no leaving pivot mode, no selection, and its answer is refused', async () => {
+  test('is not touched: no leaving pivot mode, no selection, and its question is abandoned', async () => {
     const fetch = mockFetch();
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -974,10 +990,9 @@ describe('a grid unmounted while a question is out', () => {
     const apiRef: { current: GridApi | null } = { current: grid.api };
     const asked = resolver({ apiRef })('q', '[]');
     await ticks();
-    apiRef.current = null;
+    grid.grid.unmount();
     release();
-    await expect(asked).rejects.toMatchObject({ code: 'unmounted' });
-    await ticks();
+    expect(await settles(asked)).toBe(false);
     expect(grid.grid.pivotChanges).toEqual([]);
     expect(grid.grid.selected).toBeUndefined();
     fetch.mockRestore();
@@ -1000,6 +1015,7 @@ describe('a grid unmounted while a question is out', () => {
     const first = onPrompt('one', '[]');
     await ticks();
     // The old grid unmounts with its question out, and a new one mounts on the same apiRef.
+    old.grid.unmount();
     const replacement = fakeGrid();
     replacement.grid.ids = ['x', 'y', 'z'];
     apiRef.current = replacement.api;
@@ -1007,8 +1023,7 @@ describe('a grid unmounted while a question is out', () => {
     expect(sent).toHaveLength(2);
     expect(bodyOf(1).conversationId).toBeUndefined();
     release();
-    await expect(first).rejects.toMatchObject({ code: 'unmounted' });
-    await ticks();
+    expect(await settles(first)).toBe(false);
     // The old reply touches neither grid.
     expect(old.grid.selected).toBeUndefined();
     expect(replacement.grid.selected).toEqual(['x', 'y']);
@@ -1026,7 +1041,7 @@ describe('a grid unmounted while a question is out', () => {
     await onPrompt('one', '[]');
     // Unmounted while the helper is already waiting for the old grid's rows.
     await ticks();
-    apiRef.current = null;
+    old.grid.unmount();
     const replacement = fakeGrid();
     replacement.grid.ids = ['a', 'b', 'c'];
     apiRef.current = replacement.api;
@@ -1046,7 +1061,7 @@ describe('a grid unmounted while a question is out', () => {
     grid.grid.ids = ['a', 'b', 'c'];
     const apiRef: { current: GridApi | null } = { current: grid.api };
     await resolver({ apiRef })('q', '[]');
-    apiRef.current = null;
+    grid.grid.unmount();
     await ticks();
     expect(grid.grid.selected).toBeUndefined();
     // Still mounted, the same answer selects.
@@ -1105,7 +1120,6 @@ test("every exported code is lower snake case, and only the sign-in one is the g
     NOT_JSON_CODE: 'not_json',
     INVALID_ANSWER_CODE: 'invalid_answer',
     UNEXPECTED_ERROR_CODE: 'unexpected_error',
-    UNMOUNTED_CODE: 'unmounted',
   });
   for (const [name, code] of Object.entries(codes)) {
     expect(code).toMatch(/^[a-z]+(_[a-z]+)*$/);
