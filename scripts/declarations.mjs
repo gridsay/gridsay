@@ -67,9 +67,7 @@ async function declarations(dir) {
  * registry does not have the package) and the latest version with its tarball otherwise; any
  * other status, or a failed request, throws.
  */
-export function npmRegistry(
-  base = process.env.npm_config_registry || 'https://registry.npmjs.org/',
-) {
+export function npmRegistry(base = 'https://registry.npmjs.org/') {
   const root = base.endsWith('/') ? base : `${base}/`;
   return {
     async lookup(name) {
