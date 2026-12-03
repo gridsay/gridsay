@@ -63,25 +63,33 @@ async function declarations(dir) {
 }
 
 /**
- * The registry, through pnpm: `{ found: true, value }`, `{ found: false }` for a package or
- * version the registry does not have (a 404), and a thrown error for any other failure.
+ * The npm registry over HTTP, decided from the status alone: `lookup` gives `null` for a 404 (the
+ * registry does not have the package) and the latest version with its tarball otherwise; any
+ * other status, or a failed request, throws.
  */
-export function pnpmRegistry() {
+export function npmRegistry(
+  base = process.env.npm_config_registry || 'https://registry.npmjs.org/',
+) {
+  const root = base.endsWith('/') ? base : `${base}/`;
   return {
-    view(spec, field) {
-      const result = spawnSync('pnpm', ['view', spec, field, '--json'], { encoding: 'utf8' });
-      if (result.error) throw result.error;
-      if (result.status === 0 && result.stdout.trim()) {
-        return { found: true, value: JSON.parse(result.stdout) };
+    async lookup(name) {
+      const url = new URL(name.replace('/', '%2f'), root);
+      const response = await fetch(url, {
+        headers: { accept: 'application/vnd.npm.install-v1+json' },
+      });
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+      const packument = await response.json();
+      const version = packument['dist-tags']?.latest;
+      const tarball = packument.versions?.[version]?.dist?.tarball;
+      if (typeof version !== 'string' || typeof tarball !== 'string') {
+        throw new Error(`${url}: no latest version with a tarball`);
       }
-      if (/E404|404 Not Found|is not in this registry/i.test(`${result.stdout}${result.stderr}`)) {
-        return { found: false };
-      }
-      throw new Error(`pnpm view ${spec} ${field} failed: ${result.stderr || result.stdout}`);
+      return { version, tarball };
     },
-    async tarball(url) {
+    async download(url) {
       const response = await fetch(url);
-      if (!response.ok) throw new Error(`${url}: ${response.status}`);
+      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
       return Buffer.from(await response.arrayBuffer());
     },
   };
@@ -102,22 +110,19 @@ export async function checkDeclarations(root, registry, log = console.log) {
         continue;
       }
       if (manifest.private) continue;
-      const latest = registry.view(manifest.name, 'version');
-      if (!latest.found) {
+      const latest = await registry.lookup(manifest.name);
+      if (!latest) {
         log(`${manifest.name}: not on the registry, nothing to compare`);
         continue;
       }
-      const published = latest.value;
+      const published = latest.version;
       const type = releaseType(manifest.version, published, pending.get(manifest.name));
       if (ORDER[type] > ORDER.patch) {
         log(`${manifest.name}: ${type} release, its types may change`);
         continue;
       }
-      const where = registry.view(`${manifest.name}@${published}`, 'dist.tarball');
-      if (!where.found)
-        throw new Error(`${manifest.name}@${published}: no tarball on the registry`);
       const file = join(temp, `${name}.tgz`);
-      await writeFile(file, await registry.tarball(where.value));
+      await writeFile(file, await registry.download(latest.tarball));
       const out = join(temp, name);
       await mkdir(out, { recursive: true });
       const untar = spawnSync('tar', ['-xzf', file, '-C', out]);

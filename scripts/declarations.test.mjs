@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkDeclarations, releaseType } from './declarations.mjs';
+import { checkDeclarations, npmRegistry, releaseType } from './declarations.mjs';
 
 const PUBLISHED = 'export type Options = { publishableKey?: string };\n';
 const WIDENED = 'export type Options = { publishableKey?: string | undefined };\n';
@@ -35,14 +35,14 @@ async function fixture({ local, published = '0.1.0', declarations, changeset, lo
   const tgz = join(root, 'core.tgz');
   assert.equal(spawnSync('tar', ['-czf', tgz, '-C', packed, 'package']).status, 0);
   const registry = {
-    view(spec, field) {
-      if (lookup === 'missing') return { found: false };
+    async lookup() {
+      if (lookup === 'missing') return null;
       if (lookup === 'unreachable') throw new Error('getaddrinfo ENOTFOUND registry.npmjs.org');
-      if (field === 'version') return { found: true, value: published };
-      return { found: true, value: `https://registry.example/${spec}.tgz` };
+      return { version: published, tarball: 'https://registry.example/core.tgz' };
     },
-    tarball: async () => readFile(tgz),
+    download: async () => readFile(tgz),
   };
+
   const lines = [];
   const run = () => checkDeclarations(root, registry, (line) => lines.push(line));
   return { run, lines, done: () => rm(root, { recursive: true, force: true }) };
@@ -105,4 +105,29 @@ test('the release type: the version once versioned, the pending changeset before
   assert.equal(releaseType('1.0.0', '0.1.0', 'patch'), 'major');
   assert.equal(releaseType('0.1.0', '0.1.0', 'major'), 'major');
   assert.equal(releaseType('0.1.0', '0.1.0', undefined), 'none');
+});
+
+test('the registry is read from the HTTP status, never from the text', async (context) => {
+  const answers = {
+    missing: new Response('{"error":"Not found"}', { status: 404 }),
+    forbidden: new Response('@scope/core is not in this registry', { status: 403 }),
+    unavailable: new Response('<h1>404 Not Found</h1> upstream', { status: 503 }),
+  };
+  const registry = npmRegistry('https://registry.example/');
+  for (const [name, response] of Object.entries(answers)) {
+    context.mock.method(globalThis, 'fetch', async () => response.clone());
+    if (name === 'missing') assert.equal(await registry.lookup('@scope/core'), null);
+    else await assert.rejects(registry.lookup('@scope/core'), /HTTP (403|503)/, name);
+    context.mock.restoreAll();
+  }
+  context.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      'dist-tags': { latest: '0.1.0' },
+      versions: { '0.1.0': { dist: { tarball: 'https://registry.example/core-0.1.0.tgz' } } },
+    }),
+  );
+  assert.deepEqual(await registry.lookup('@scope/core'), {
+    version: '0.1.0',
+    tarball: 'https://registry.example/core-0.1.0.tgz',
+  });
 });
