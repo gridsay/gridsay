@@ -76,10 +76,24 @@ const columnsFor = (life: { disposed: boolean }) => [
   {
     field: 'status',
     type: 'singleSelect' as const,
-    valueOptions: ['open', 'closed'],
-    getOptionLabel: (option: unknown) => {
+    // The app's functions use their receiver (the column) and their argument, as MUI calls them.
+    valueOptions(this: { field: string }, params: { field: string }) {
       if (life.disposed) throw new Error('This column was disposed with its grid.');
-      return String(option);
+      if (this.field !== 'status' || params.field !== 'status') throw new Error('Called wrongly.');
+      return [
+        { code: 'o', name: 'open' },
+        { code: 'c', name: 'closed' },
+      ];
+    },
+    getOptionValue(this: { field: string }, option: { code: string }) {
+      if (life.disposed) throw new Error('This column was disposed with its grid.');
+      if (this.field !== 'status') throw new Error('Called without its column.');
+      return option.code;
+    },
+    getOptionLabel(this: { field: string }, option: { name: string }) {
+      if (life.disposed) throw new Error('This column was disposed with its grid.');
+      if (this.field !== 'status') throw new Error('Called without its column.');
+      return option.name;
     },
   },
 ];
@@ -274,6 +288,8 @@ function Host(props: HostProps) {
 }
 
 type Observation = {
+  /** Whether a request described the status column's options: the helper's, on a connected grid. */
+  described: boolean;
   outcomes: string[];
   calls: Entry[];
   final: ReturnType<typeof stateOf>;
@@ -291,6 +307,7 @@ async function run(
   const record = (name: string, value: unknown) =>
     calls.push([name, JSON.parse(JSON.stringify(value ?? null))]);
   const pending: (() => void)[] = [];
+  let described = false;
   let release = false;
   let beforeFirstReply: () => Promise<void> = async () => {};
   // Replies are read in the order their questions were sent: the most the helper's queue promises.
@@ -298,7 +315,9 @@ async function run(
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
     // Anything else the page fetches (the grid's telemetry, once per process) is not an answer.
     if (String(url) !== '/api') return new Response(null, { status: 204 });
-    const question = String(JSON.parse(String(init?.body)).query);
+    const sentBody = JSON.parse(String(init?.body));
+    const question = String(sentBody.query);
+    if (sentBody.grid?.columns?.status?.options?.length === 2) described = true;
     const body = JSON.stringify(bodyFor(question, reply));
     const after = previousRead;
     let read: () => void = () => {};
@@ -419,7 +438,7 @@ async function run(
   container.remove();
   for (const portal of portals) portal.remove();
   vi.restoreAllMocks();
-  return { outcomes: settled, calls, final, connectedAtReply };
+  return { described, outcomes: settled, calls, final, connectedAtReply };
 }
 
 const without = (o: Observation, names: string[]) => ({
@@ -521,10 +540,14 @@ const cases: [Variant, Point, Mode, Reply][] = [
 
 describe('the helper against MUI X 9.18.0 own resolver, on a real grid', () => {
   test.each(cases)('%s, %s, %s state, %s', async (variant, point, mode, reply) => {
-    const stock = await run('stock', variant, point, mode, reply);
+    const { described: stockDescribed, ...stock } = await run('stock', variant, point, mode, reply);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const helper = await run('helper', variant, point, mode, reply);
+    const { described, ...helper } = await run('helper', variant, point, mode, reply);
+    // MUI's resolver never describes the grid; the helper does while the grid is connected, with
+    // the options its column functions give when called as MUI calls them.
+    expect(stockDescribed).toBe(false);
+    if (variant === 'nothing') expect(described).toBe(true);
     if (overlapping(variant, point, mode)) {
       const names = ['onAiAssistantConversationsChange'];
       const strip = (o: Observation) => ({

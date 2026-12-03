@@ -97,12 +97,20 @@ describe('what the README must say', () => {
     expect(text).toContain(
       "Each request carries exactly the conversation id the grid gave the prompt, as with MUI's own resolver",
     );
-    expect(text).toContain('If an earlier answer arrives after a later one, it is applied last');
+    expect(text).toContain(
+      'If that time passes, both prompts are in flight and each answer is applied when it is ready, so the two can interleave.',
+    );
+    expect(text).toContain(
+      'The one thing the helper does on a grid that has left the document is remove its own listeners.',
+    );
+    expect(squash(releaseNotes())).toContain(
+      'a prompt sent before the first answer of a new conversation starts its own conversation',
+    );
     expect(text).toContain(
       'The helper describes the grid after your `headers` and `getToken` have resolved',
     );
     expect(text).not.toMatch(
-      /60 seconds|always builds on the previous answer|joins that conversation/,
+      /60 seconds|always builds on the previous answer|joins that conversation|it is applied last/,
     );
   });
 
@@ -136,7 +144,7 @@ describe('what the README must say', () => {
     );
     // The release notes say the same as the README about what refuses a question.
     expect(squash(releaseNotes())).toContain(
-      'A question is refused only when its columns cannot be read**: `getAllColumns` throws, or one of your own column functions (`getOptionValue`, `getOptionLabel`) throws',
+      'A question is refused only when its columns cannot be read**: `getAllColumns` throws.',
     );
     expect(text).toContain(
       "Example values go only if you turn on the grid's `allowAiAssistantDataSampling` (the grid then picks values from random rows) or write `examples` on a column;",
@@ -175,7 +183,7 @@ describe('what the README must say', () => {
       'An error thrown by the grid or by your own callbacks (such as `onPivotActiveChange`) during these steps is reported in the console and the step is skipped',
     );
     expect(text).toContain(
-      'A question is refused, with `unexpected_error` and the original in `cause`, only when its columns cannot be read: `getAllColumns` throws, or one of your own column functions (`getOptionValue`, `getOptionLabel`) throws while the helper reads a column.',
+      'A question is refused, with `unexpected_error` and the original in `cause`, only when its columns cannot be read: `getAllColumns` throws. When one of your own column functions (`getOptionValue`, `getOptionLabel`) throws, or what one of them returns cannot be read, the question goes out without a description of the grid',
     );
     expect(text).toContain(
       'A change that makes nothing fail, such as a prop that keeps its name but changes its meaning, is not noticed.',
@@ -205,7 +213,7 @@ describe('what the README must say', () => {
       expect(text).toContain(sentence);
     }
     expect(text).toContain(
-      "**What this package promises.** It is tested with `@mui/x-data-grid-premium` 9.18.0. With that version, `apiRef` passed, callbacks of yours that do not throw, and any controlled state (such as `filterModel`) updated from the grid's change callbacks, an answer the panel shows as applied is what the grid shows. Without `apiRef` the helper cannot see the grid: an answer that leaves pivot mode can be overwritten when the grid restores what it showed before the pivot. With controlled state your callbacks do not update, the grid keeps your state while the panel reports the answer applied. An error thrown by the grid or by your own callbacks during the helper's own steps (reading the grid, leaving pivot mode, selecting the top rows, keeping a chart's aggregation) is reported in the console and that step is skipped, with one exception: a throwing `getOptionValue` or `getOptionLabel` refuses the question with `unexpected_error` and no console warning. While the grid applies the answer itself, an error from your callbacks (such as `onSortModelChange`) is the grid's: it stops the answer there, the panel shows its text, and the helper does not see it. On other grid versions the behaviour is best effort and failures are reported the same way; a change that makes nothing fail is not noticed.",
+      "**What this package promises.** It is tested with `@mui/x-data-grid-premium` 9.18.0. With that version, `apiRef` passed, callbacks of yours that do not throw, and any controlled state (such as `filterModel`) updated from the grid's change callbacks, an answer the panel shows as applied is what the grid shows. Without `apiRef` the helper cannot see the grid: an answer that leaves pivot mode can be overwritten when the grid restores what it showed before the pivot. With controlled state your callbacks do not update, the grid keeps your state while the panel reports the answer applied. An error thrown by the grid or by your own callbacks during the helper's own steps (reading the grid, leaving pivot mode, selecting the top rows, keeping a chart's aggregation) is reported in the console and that step is skipped; when it is one of your column functions (`getOptionValue`, `getOptionLabel`), the question goes out without a description of the grid. While the grid applies the answer itself, an error from your callbacks (such as `onSortModelChange`) is the grid's: it stops the answer there, the panel shows its text, and the helper does not see it. On other grid versions the behaviour is best effort and failures are reported the same way; a change that makes nothing fail is not noticed.",
     );
     expect(text).not.toMatch(/messages may change|may change before 1\.0|follows the `@mui/);
   });

@@ -40,7 +40,10 @@ const FUNCTIONS = new Set<Member>([
  * A grid behind a proxy: each listed member can be missing, throw on every use, or throw from its
  * second use on. Every member the helper touches is recorded, and any that is not listed.
  */
-/** Accesses that are not the helper's reads or writes: the connected check itself, and clean-up. */
+/**
+ * Accesses that are not the helper's reads or writes: the connected check itself, and removing
+ * its own listeners, the one thing it does on a grid that has left the document.
+ */
 const UNGATED = new Set(['rootElementRef', 'unsubscribe']);
 
 function testGrid(kind: Kind, ...faults: Fault[]) {
@@ -231,7 +234,8 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
       return target[privateKey];
     },
   }) as GridApi;
-  return { api, injected, touched, unknown, effects, reset, access, detach };
+  const listening = () => listeners.rowsSet.size + listeners.aggregationModelChange.size;
+  return { api, injected, touched, unknown, effects, reset, access, detach, listening };
 }
 
 const ANSWERS: Record<Kind, PromptData> = {
@@ -463,7 +467,7 @@ async function once(kind: Kind, detachAt: number, headersDetach = false) {
     },
   );
   await vi.advanceTimersByTimeAsync(BOUND);
-  return { access: grid.access, outcome, body, sentAfter };
+  return { access: grid.access, outcome, body, sentAfter, listening: grid.listening() };
 }
 
 /** More than any question touches, so every access gets its turn; checked below. */
@@ -488,10 +492,11 @@ describe('every access goes through the one gate, and none follows a detach', ()
     const control = await once(kind, Number.POSITIVE_INFINITY);
     vi.restoreAllMocks();
     if (turn > control.access.count) return;
-    const { access, outcome, body, sentAfter } = await once(kind, turn);
+    const { access, outcome, body, sentAfter, listening } = await once(kind, turn);
     expect(access.outside).toEqual([]);
-    // Nothing of the grid is read or written once it is detached.
+    // Nothing of the grid is read or written once it is detached, but its listeners are removed.
     expect(access.after).toEqual([]);
+    expect(listening).toBe(0);
     // The question goes out and settles as from the grid's own resolver.
     expect(outcome?.error).toBeUndefined();
     expect(outcome?.answer).toBeDefined();

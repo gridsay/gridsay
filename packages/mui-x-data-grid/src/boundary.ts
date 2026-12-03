@@ -38,7 +38,8 @@ export const MEMBERS = [
 export type Member = (typeof MEMBERS)[number];
 
 /** A call into the grid that threw, or a part of it that is missing or not in the expected shape. */
-export type Failure = { member: Member; error: unknown };
+/** What failed: a listed member of the grid, or the app's own column functions. */
+export type Failure = { member: Member | 'column functions'; error: unknown };
 
 /** Root props the grid always fills in, with its defaults, in the tested release. */
 const SWITCHES = [
@@ -99,8 +100,11 @@ const isBoolean = (value: unknown): value is boolean => typeof value === 'boolea
  * another shape, is handed to `failed` with what was thrown, and gives nothing. Nothing is called
  * once the grid is no longer the one on `apiRef`.
  */
-/** Thrown inside the helper when the grid is found detached: the question goes out undescribed. */
-export class Detached extends Error {}
+/**
+ * Thrown inside the helper when the grid cannot be described: it was found detached, or the app's
+ * column functions threw. The question then goes out without a description, as from MUI's resolver.
+ */
+export class Undescribed extends Error {}
 
 /** For the generated test: how deep inside the one gate to the grid the helper is now. */
 export const gate = { depth: 0 };
@@ -160,26 +164,44 @@ export class Grid {
   }
 
   /**
-   * A call into the app's own column functions (`valueOptions`, `getOptionValue`,
-   * `getOptionLabel`), through the same gate. A detached grid throws `Detached`; a function that
-   * throws on a connected grid refuses the question, as documented.
+   * Reads from the app's own column definitions and functions (`valueOptions`, `getOptionValue`,
+   * `getOptionLabel`), and everything read from what they return, through the same gate. A
+   * detached grid, or anything thrown there, makes the grid undescribed: the throw is reported,
+   * and the question goes out without a description.
    */
-  column<T>(call: () => T): T {
-    if (!this.live()) throw new Detached();
+  column<T>(read: () => T): T {
+    if (!this.live()) throw new Undescribed();
     gate.depth += 1;
     try {
-      return call();
+      return read();
     } catch (error) {
-      if (!this.live()) throw new Detached();
-      throw error;
+      if (error instanceof Undescribed) throw error;
+      if (this.live()) this.failed({ member: 'column functions', error });
+      throw new Undescribed();
     } finally {
       gate.depth -= 1;
     }
   }
 
-  /** The columns. The one read that may refuse a question: without them there is nothing to describe. */
+  /** Inside `column`: before each further call into the app's functions, the grid is still there. */
+  still(): void {
+    if (!this.live()) throw new Undescribed();
+  }
+
+  /** The columns. The one read that refuses a question when it throws: there is nothing to describe. */
   columns(): Column[] {
-    const columns = this.column(() => this.ref.deref()?.getAllColumns());
+    const api = this.live();
+    if (!api) throw new Undescribed();
+    gate.depth += 1;
+    let columns: unknown;
+    try {
+      columns = api.getAllColumns();
+    } catch (error) {
+      if (!this.live()) throw new Undescribed();
+      throw error;
+    } finally {
+      gate.depth -= 1;
+    }
     return Array.isArray(columns) ? columns : fail('getAllColumns()');
   }
 

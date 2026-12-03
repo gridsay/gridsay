@@ -8,7 +8,7 @@ import {
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
-import { Detached, type Failure, Grid, type Member } from './boundary';
+import { Grid, Undescribed } from './boundary';
 import { type GridApi, gridWarning } from './grid';
 import { finish, oneAtATime, type PromptResolver, type Sent } from './queue';
 import { readSnapshot } from './snapshot';
@@ -47,6 +47,29 @@ export type PromptResolverOptions = {
   referenceId?: string | undefined;
 };
 
+/**
+ * A failure as the warning will need it. What was thrown can reach the grid, and the warning comes
+ * only once the question settles, after an unbounded request: so the error itself is held weakly,
+ * with its text taken now, and the warning shows the error if it is still there, else its text.
+ */
+type Held = { member: string; error: WeakRef<object> | undefined; text: string };
+
+function hold(member: string, error: unknown): Held {
+  let text: string;
+  try {
+    text =
+      error instanceof Error
+        ? `${error.name}: ${error.message}\n${error.stack ?? ''}`
+        : String(error);
+  } catch {
+    text = 'An error that could not be read.';
+  }
+  const weak = typeof error === 'object' && error !== null ? new WeakRef(error) : undefined;
+  return { member, error: weak, text };
+}
+
+const thrownOf = (held: Held): unknown => held.error?.deref() ?? held.text;
+
 /** These options admit an explicit `undefined`; core's, as published, do not: such entries go. */
 function requestOptionsOf(options: PromptResolverOptions): RequestOptions {
   const result: RequestOptions = {};
@@ -66,8 +89,8 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
   // meet any failure prints the full warning; other owners print one short line per part.
   // Ownership is taken when the failure happens, so an earlier error is never lost to a question
   // that settles first. Bounded by `MEMBERS`.
-  let holder: Failure[] | undefined;
-  const owner = new Map<Member, Failure[]>();
+  let holder: Held[] | undefined;
+  const owner = new Map<string, Held[]>();
 
   async function send(
     query: string,
@@ -75,21 +98,22 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     conversationId: string | undefined,
     api: WeakRef<GridApi> | null,
   ): Promise<Sent> {
-    const failures: Failure[] = [];
+    const failures: Held[] = [];
     const flush = () => {
       const mine = failures.filter((f) => owner.get(f.member) === failures);
       if (mine.length === 0) return;
       if (holder === failures) {
-        console.warn(gridWarning(mine.map((f) => f.member)), ...mine.map((f) => f.error));
+        console.warn(gridWarning(mine.map((f) => f.member)), ...mine.map(thrownOf));
         return;
       }
-      const printed = new Set<Member>();
-      for (const { member, error } of mine) {
+      const printed = new Set<string>();
+      for (const held of mine) {
+        const { member } = held;
         if (printed.has(member)) continue;
         printed.add(member);
         console.warn(
           `@gridsay/mui-x-data-grid: ${member} could not be read or changed; skipped.`,
-          error,
+          thrownOf(held),
         );
       }
     };
@@ -99,7 +123,8 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
       failures.length = 0;
     };
     const grid = api
-      ? new Grid(api, (failure) => {
+      ? new Grid(api, (caught) => {
+          const failure = hold(caught.member, caught.error);
           failures.push(failure);
           if (!owner.has(failure.member)) owner.set(failure.member, failures);
           holder ??= failures;
@@ -136,7 +161,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
         // Checked once more after the last read: a grid that left during it is not described.
         if (!grid.detached && grid.connected()) body.grid = described;
       } catch (error) {
-        if (!(error instanceof Detached)) throw error;
+        if (!(error instanceof Undescribed)) throw error;
       }
     }
     const init = { method: 'POST', headers, body: JSON.stringify(body) };

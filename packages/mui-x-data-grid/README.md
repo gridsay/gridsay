@@ -89,7 +89,7 @@ The helper's own failures, each code exported as `<NAME>_CODE` beside its senten
 | `code` | Sentence | When |
 |---|---|---|
 | `unauthenticated_user` | `UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route's own sentence) | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. |
-| `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw, or the grid or a column function (such as `getOptionLabel`) threw while the helper read the grid or prepared the answer; the original is in `cause`. The user sees this sentence, never the text of what was thrown. |
+| `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw, or the grid threw while the helper read its columns or prepared the answer; the original is in `cause`. The user sees this sentence, never the text of what was thrown. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. |
@@ -115,8 +115,7 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - **A chart follow-up** keeps the aggregation it asked for.
 - **One prompt at a time.** A prompt sent while another is running on the same grid waits for it,
   for a bounded time, then is sent anyway; every resolver created for the same grid shares that
-  line. If an earlier answer arrives after a later one, it is applied last, as with MUI's own
-  resolver. A failed prompt does not block the next one. The request itself has no time limit, as
+  line. If that time passes, both prompts are in flight and each answer is applied when it is ready, so the two can interleave. A failed prompt does not block the next one. The request itself has no time limit, as
   with MUI's own resolver; the helper's wait for a data source's rows ends after 15 seconds. Each
   request carries exactly the conversation id the grid gave the prompt, as with MUI's own resolver:
   a prompt typed before the first answer of a new conversation starts its own conversation. When an
@@ -147,14 +146,11 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   resolved, checking that it is in the document before each read and once more after the last, with
   nothing awaited between that check and the request; a grid that leaves the document after that
   moment, while the request is out, is described as it was then.
-- **Part of the grid fails: an untested grid version, or a callback of yours.** After the
-  columns, every call into the grid goes through one guarded path: reading its private API, its
+- **Part of the grid fails: an untested grid version, or a callback of yours.** Every call into the grid goes through one guarded path: reading its private API, its
   root props (`disableColumnFilter`, `disableColumnSorting`, `disableRowGrouping`,
   `disableAggregation`, `disablePivoting`, `rowSelection`, `rowGroupingColumnMode`, `dataSource`)
   and its state (filters, sorting, row grouping, aggregation, pivot mode and model, the active
-  chart, whether rows are loading), and each of the helper's own steps on it (subscribing to and
-  unsubscribing from its events, leaving pivot mode, keeping a chart's aggregation, selecting the
-  top rows). A part that is missing, in another shape, or throws is a failure. An error thrown by
+  chart, whether rows are loading), your column definitions and functions (`valueOptions`, `getOptionValue`, `getOptionLabel`, and what they return), and each of the helper's own steps on it (subscribing to its events, leaving pivot mode, keeping a chart's aggregation, selecting the top rows). The one thing the helper does on a grid that has left the document is remove its own listeners. A part that is missing, in another shape, or throws is a failure. An error thrown by
   the grid or by your own callbacks (such as `onPivotActiveChange`) during these steps is reported
   in the console and the step is skipped: the question goes ahead with what could be read, and the
   steps that depend on a failed one are skipped too. Without the root props, or when pivot mode
@@ -171,9 +167,7 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   short line (the package, the part, "skipped", and the error). A part already reported is never
   reported again, so the output is bounded by the number of parts the helper touches, however
   many questions are asked.
-- **What refuses a question.** A question is refused, with `unexpected_error` and the original in
-  `cause`, only when its columns cannot be read: `getAllColumns` throws, or one of your own column
-  functions (`getOptionValue`, `getOptionLabel`) throws while the helper reads a column. A change
+- **What refuses a question.** A question is refused, with `unexpected_error` and the original in `cause`, only when its columns cannot be read: `getAllColumns` throws. When one of your own column functions (`getOptionValue`, `getOptionLabel`) throws, or what one of them returns cannot be read, the question goes out without a description of the grid, as from MUI's own resolver, and the error is reported in the console. A change
   that makes nothing fail, such as a prop that keeps its name but changes its meaning, is not
   noticed.
 
@@ -233,9 +227,7 @@ what the grid shows. Without `apiRef` the helper cannot see the grid: an answer 
 mode can be overwritten when the grid restores what it showed before the pivot. With controlled
 state your callbacks do not update, the grid keeps your state while the panel reports the answer
 applied. An error thrown by the grid or by your own callbacks during the helper's own steps (reading
-the grid, leaving pivot mode, selecting the top rows, keeping a chart's aggregation) is reported in
-the console and that step is skipped, with one exception: a throwing `getOptionValue` or
-`getOptionLabel` refuses the question with `unexpected_error` and no console warning. While the grid
+the grid, leaving pivot mode, selecting the top rows, keeping a chart's aggregation) is reported in the console and that step is skipped; when it is one of your column functions (`getOptionValue`, `getOptionLabel`), the question goes out without a description of the grid. While the grid
 applies the answer itself, an error from your callbacks (such as `onSortModelChange`) is the grid's:
 it stops the answer there, the panel shows its text, and the helper does not see it. On other grid
 versions the behaviour is best effort and failures are reported the same way; a change that makes

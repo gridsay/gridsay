@@ -272,6 +272,30 @@ describe('response', () => {
     fetch.mockRestore();
   });
 
+  test.each([
+    ['a refusal', {}, () => json({ ok: false, code: 'query_not_understood', message: 'No.' }, 422)],
+    ['an invalid answer', {}, () => json({ ok: true, data: { filters: [] } })],
+    ['a body that is not JSON', {}, () => new Response('<html>', { status: 502 })],
+    ['a 401', {}, () => json({}, 401)],
+    ['a failed connection', {}, () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['no token', { getToken: () => null }, () => json({ ok: true, data: answer() })],
+    [
+      'a headers function that throws',
+      {
+        headers: () => {
+          throw new Error('no headers');
+        },
+      },
+      () => json({ ok: true, data: answer() }),
+    ],
+  ] as const)('every rejection is a GridsayError: %s', async (_name, options, give) => {
+    const fetch = mockFetch();
+    reply = give;
+    const error = await resolver(options)('q', '[]').catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GridsayError);
+    fetch.mockRestore();
+  });
+
   test('returns a valid answer unchanged without apiRef', async () => {
     const fetch = mockFetch();
     const data = answer({ select: 3, sorting: [{ column: 'rating', direction: 'desc' }] });
@@ -491,22 +515,98 @@ describe('what the page throws never reaches the user as it is', () => {
     },
   });
 
-  test.each(['a getOptionLabel', 'a getOptionValue', 'getAllColumns'] as const)(
-    '%s that throws while the grid is read: unexpected_error, the cause, nothing sent',
+  test('getAllColumns that throws: unexpected_error, the cause, nothing sent', async () => {
+    const fetch = mockFetch();
+    const grid = fakeGrid();
+    failing(grid).getAllColumns();
+    const error = await resolver({ apiRef: { current: grid.api } })('q', '[]').catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({ message: INVALID_ANSWER, code: UNEXPECTED_ERROR_CODE });
+    expect((error as Error).cause).toBeInstanceOf(Error);
+    expect(sent).toHaveLength(0);
+    fetch.mockRestore();
+  });
+
+  test.each(['a getOptionLabel', 'a getOptionValue'] as const)(
+    '%s that throws: no description, the question goes out and settles, one warning with the error',
     async (name) => {
       const fetch = mockFetch();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const grid = fakeGrid();
       failing(grid)[name]();
-      const error = await resolver({ apiRef: { current: grid.api } })('q', '[]').catch(
-        (caught: unknown) => caught,
-      );
-      expect(error).toBeInstanceOf(GridsayError);
-      expect(error).toMatchObject({ message: INVALID_ANSWER, code: UNEXPECTED_ERROR_CODE });
-      expect((error as Error).cause).toBeInstanceOf(Error);
-      expect(sent).toHaveLength(0);
+      await expect(resolver({ apiRef: { current: grid.api } })('q', '[]')).resolves.toMatchObject({
+        conversationId: 'c1',
+      });
+      await ticks();
+      expect(sent).toHaveLength(1);
+      expect(bodyOf().grid).toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toContain('column functions');
+      expect(warn.mock.calls[0]?.[1]).toBeInstanceOf(Error);
       fetch.mockRestore();
     },
   );
+
+  test('valueOptions detaches the grid and returns options that throw when read: no description, it settles', async () => {
+    const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const grid = fakeGrid();
+    grid.grid.columns = [
+      {
+        field: 'status',
+        type: 'singleSelect',
+        valueOptions: () => {
+          grid.grid.unmount();
+          return new Proxy(['open'], {
+            get() {
+              throw new Error('read after the grid left');
+            },
+          });
+        },
+      },
+    ];
+    await expect(resolver({ apiRef: { current: grid.api } })('q', '[]')).resolves.toMatchObject({
+      conversationId: 'c1',
+    });
+    expect(sent).toHaveLength(1);
+    expect(bodyOf().grid).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+    fetch.mockRestore();
+  });
+
+  test("the app's column functions are called as MUI calls them: the column's methods, with { field }", async () => {
+    const fetch = mockFetch();
+    const grid = fakeGrid();
+    const seen: unknown[] = [];
+    grid.grid.columns = [
+      {
+        field: 'status',
+        type: 'singleSelect',
+        valueOptions(this: { field: string }, params: { field: string }) {
+          seen.push(['valueOptions', this.field, params]);
+          return [{ code: 'o', name: 'Open' }];
+        },
+        getOptionValue(this: { field: string }, option: unknown) {
+          seen.push(['getOptionValue', this.field]);
+          return (option as { code: string }).code;
+        },
+        getOptionLabel(this: { field: string }, option: unknown) {
+          seen.push(['getOptionLabel', this.field]);
+          return (option as { name: string }).name;
+        },
+      } as never,
+    ];
+    await resolver({ apiRef: { current: grid.api } })('q', '[]');
+    expect(seen).toEqual([
+      ['valueOptions', 'status', { field: 'status' }],
+      ['getOptionValue', 'status'],
+      ['getOptionLabel', 'status'],
+    ]);
+    expect(bodyOf().grid?.columns?.status?.options).toEqual([{ value: 'o', label: 'Open' }]);
+    fetch.mockRestore();
+  });
 
   test.each([
     [
@@ -1086,6 +1186,43 @@ describe('bounds', () => {
     // Let both settle, so nothing of this test runs on after it.
     fail(new TypeError('Failed to fetch'));
     await Promise.all([first, second]);
+    fetch.mockRestore();
+  });
+
+  test('an error that references the grid does not keep it alive while a request stalls', async () => {
+    const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let fail: (error: Error) => void = () => {};
+    reply = (index) =>
+      index === 0
+        ? new Promise<Response>((_, reject) => {
+            fail = reject;
+          })
+        : json({ ok: true, data: answer() });
+    let grid: ReturnType<typeof fakeGrid> | null = fakeGrid();
+    const alive = ((api: GridApi) => {
+      // A read that throws an error holding the grid's API, as a stack or a cause may.
+      Object.defineProperty(api.state, 'chartsIntegration', {
+        get() {
+          throw Object.assign(new Error('chart state moved'), { grid: api });
+        },
+      });
+      return new WeakRef(api);
+    })(grid.api);
+    const apiRef: { current: GridApi | null } = { current: grid.api };
+    const onPrompt = resolver({ apiRef });
+    const first = onPrompt('stalls', '[]').catch(() => undefined);
+    const second = onPrompt('waits behind it', '[]');
+    await ticks();
+    grid.grid.unmount();
+    apiRef.current = null;
+    grid = null;
+    await ticks();
+    await collect();
+    expect(alive.deref()).toBeUndefined();
+    fail(new TypeError('Failed to fetch'));
+    await Promise.all([first, second]);
+    warn.mockRestore();
     fetch.mockRestore();
   });
 

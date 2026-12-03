@@ -7,8 +7,7 @@ import type {
   GridSnapshot,
 } from '@gridsay/core';
 import { isRecord } from '@gridsay/core/internal';
-import type { ValueOptions } from '@mui/x-data-grid-premium';
-import { Detached, type Grid, type PivotModel, type Switches } from './boundary';
+import type { Grid, PivotModel, Switches } from './boundary';
 import { type Column, SINGLE_GROUPING_FIELD } from './grid';
 
 type Option = NonNullable<GridColumnLimits['options']>[number];
@@ -18,38 +17,47 @@ const FUNCTIONS: string[] = ['avg', 'sum', 'min', 'max', 'size'];
 const isFunction = (fn: string): fn is AggregationFunction => FUNCTIONS.includes(fn);
 const isGenerated = (field: string) => field.startsWith('__') && field.endsWith('__');
 
+/**
+ * A singleSelect's options, read as MUI reads them: `valueOptions` called as the column's method
+ * with `{ field }`, and the column's own `getOptionValue` and `getOptionLabel` as its methods (the
+ * grid gives every singleSelect column its type's defaults, which these fallbacks match).
+ */
 function readOptions(grid: Grid, column: Column): Option[] {
-  if (!column.valueOptions) return [];
-  let raw: ValueOptions[];
+  let given: unknown;
   try {
-    const options = column.valueOptions;
-    raw =
-      typeof options === 'function' ? grid.column(() => options({ field: column.field })) : options;
-  } catch (error) {
-    if (error instanceof Detached) throw error;
+    given =
+      typeof column.valueOptions === 'function'
+        ? column.valueOptions({ field: column.field })
+        : column.valueOptions;
+  } catch {
+    // Options computed from a row (MUI passes one only for a cell) are left out, as documented.
+    grid.still();
     return [];
   }
-  return raw
-    .flatMap((option): Option[] => {
-      const { getOptionValue, getOptionLabel } = column;
-      const value: unknown = getOptionValue
-        ? grid.column(() => getOptionValue(option))
-        : isRecord(option)
-          ? option.value
-          : option;
-      const label: unknown = getOptionLabel
-        ? grid.column(() => getOptionLabel(option))
-        : isRecord(option)
-          ? option.label
-          : option;
-      const text = typeof label === 'number' ? String(label) : label;
-      if (typeof text !== 'string' || text.length > 255) return [];
-      if (typeof value === 'number' || (typeof value === 'string' && value.length <= 255)) {
-        return [{ value, label: text }];
-      }
-      return [];
-    })
-    .slice(0, 500);
+  grid.still();
+  if (!Array.isArray(given)) return [];
+  const options: Option[] = [];
+  for (const option of given) {
+    if (options.length >= 500) break;
+    grid.still();
+    const value: unknown = column.getOptionValue
+      ? column.getOptionValue(option)
+      : isRecord(option)
+        ? option.value
+        : option;
+    grid.still();
+    const label: unknown = column.getOptionLabel
+      ? column.getOptionLabel(option)
+      : isRecord(option)
+        ? option.label
+        : option;
+    const text = typeof label === 'number' ? String(label) : label;
+    if (typeof text !== 'string' || text.length > 255) continue;
+    if (typeof value === 'number' || (typeof value === 'string' && value.length <= 255)) {
+      options.push({ value, label: text });
+    }
+  }
+  return options;
 }
 
 function readLimits(grid: Grid, column: Column): GridColumnLimits {
@@ -121,7 +129,7 @@ function readState(grid: Grid, columns: Map<string, Column>): State | undefined 
   if (active && !model) return undefined;
 
   const state: State = {};
-  const filters = readFilters(filter.items, columns);
+  const filters = grid.column(() => readFilters(filter.items, columns));
   if (filters.length > 0) state.filters = filters;
   if (filters.length > 1 && filter.or) state.filterOperator = 'or';
 
@@ -185,15 +193,21 @@ export function readSnapshot(
   if (on) disabled.push(...switchedOff(on));
   if (grid.activeChart() === '') disabled.push('charts');
 
-  const all = allColumns.filter(
-    (c) => typeof c.field === 'string' && !isGenerated(c.field) && c.field.length <= 255,
-  );
-  const columns: NonNullable<GridSnapshot['columns']> = {};
-  for (const column of all) {
-    const limits = readLimits(grid, column);
-    if (Object.keys(limits).length > 0) columns[column.field] = limits;
-  }
-  const state = readState(grid, new Map(all.map((c) => [c.field, c])));
+  // The columns are the app's own definitions: everything read from them goes through the gate.
+  const { columns, byField } = grid.column(() => {
+    const columns: NonNullable<GridSnapshot['columns']> = {};
+    const byField = new Map<string, Column>();
+    for (const column of allColumns) {
+      const field: unknown = column.field;
+      if (typeof field !== 'string' || isGenerated(field) || field.length > 255) continue;
+      byField.set(field, column);
+      const limits = readLimits(grid, column);
+      if (Object.keys(limits).length > 0) columns[field] = limits;
+      grid.still();
+    }
+    return { columns, byField };
+  });
+  const state = readState(grid, byField);
 
   const snapshot: GridSnapshot = {};
   if (disabled.length > 0) snapshot.disabled = disabled;
