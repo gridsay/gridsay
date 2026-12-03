@@ -66,7 +66,7 @@ export type GridApi = {
       filteredRowsLookup: Record<RowId, false>;
       filterModel: {
         items: { id?: number | string; field: string; operator: FilterOperator; value?: unknown }[];
-        logicOperator?: string;
+        logicOperator?: 'and' | 'or';
       };
     };
     sorting: { sortModel: readonly { field: string; sort: 'asc' | 'desc' | null | undefined }[] };

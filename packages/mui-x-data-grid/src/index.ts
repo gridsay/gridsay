@@ -1,8 +1,7 @@
+import * as core from '@gridsay/core';
 import {
-  CONNECTION_FAILED,
   CONNECTION_FAILED_CODE,
   GridsayError,
-  INVALID_ANSWER,
   type PromptRequest,
   type RequestHeaders,
   type RequestOptions,
@@ -15,17 +14,20 @@ import { finish, oneAtATime, type PromptResolver, type Sent } from './queue';
 import { readSnapshot } from './snapshot';
 
 export {
-  CONNECTION_FAILED,
   CONNECTION_FAILED_CODE,
   GridsayError,
-  INVALID_ANSWER,
   INVALID_ANSWER_CODE,
-  NOT_JSON,
   NOT_JSON_CODE,
-  UNAUTHENTICATED_USER,
   UNAUTHENTICATED_USER_CODE,
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
+
+// The sentences may be reworded in a minor, so they are typed as text, not as their current
+// words; the codes are the contract and keep their literal types.
+export const CONNECTION_FAILED: string = core.CONNECTION_FAILED;
+export const INVALID_ANSWER: string = core.INVALID_ANSWER;
+export const NOT_JSON: string = core.NOT_JSON;
+export const UNAUTHENTICATED_USER: string = core.UNAUTHENTICATED_USER;
 export type { PromptResolver } from './queue';
 
 export type PromptResolverOptions = {

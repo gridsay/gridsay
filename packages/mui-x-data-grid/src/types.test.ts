@@ -3,13 +3,21 @@ import type {
   DataGridPremiumProps,
   GridApiPremium,
   GridApiPro,
-  GridLogicOperator,
   unstable_gridDefaultPromptResolver,
   useGridApiRef,
 } from '@mui/x-data-grid-premium';
 import type { RefObject } from 'react';
 import { expect, test } from 'vitest';
-import { createPromptResolver, type PromptResolver, type PromptResolverOptions } from './index';
+import {
+  type CONNECTION_FAILED,
+  createPromptResolver,
+  type INVALID_ANSWER,
+  type INVALID_ANSWER_CODE,
+  type NOT_JSON,
+  type PromptResolver,
+  type PromptResolverOptions,
+  type UNAUTHENTICATED_USER,
+} from './index';
 
 // Compile-time checks, run by `tsc` against the grid's types at the tested version (devDependencies):
 // if the grid's `onPrompt` or its API stops fitting what this package declares, typecheck fails.
@@ -77,8 +85,10 @@ const breaking = (api: Api, options: PromptResolverOptions, answer: PromptData) 
   const first = Array.isArray(option) ? option[0] : undefined;
   // @ts-expect-error An object option is any object (MUI: `any` members): test `'label' in option`.
   const optionLabel: unknown = typeof first === 'object' && first.label;
-  // @ts-expect-error `logicOperator` reads as a string (MUI: its enum), as in 0.1.0: not a 1.0.0 change.
-  const logic: GridLogicOperator | undefined = api.state.filter.filterModel.logicOperator;
+  // `logicOperator` is MUI's own prompt-response type for it, `'and' | 'or'`.
+  const logic: 'and' | 'or' | undefined = api.state.filter.filterModel.logicOperator;
+  // @ts-expect-error A value MUI never gives is not admitted.
+  api.state.filter.filterModel.logicOperator = 'xor';
   // @ts-expect-error A row node is `{ type }` only (MUI: the whole tree node), as in 0.1.0.
   const depth: number | undefined = api.getRowNode('a')?.depth;
   // @ts-expect-error An option may be an explicit `undefined`: `in` no longer proves it is set.
@@ -86,8 +96,30 @@ const breaking = (api: Api, options: PromptResolverOptions, answer: PromptData) 
   return [pivot, answer, logic, depth, optionLabel];
 };
 
+// The sentences may be reworded in a minor: code holding one must accept other words. The codes
+// are the contract and keep their literal types.
+const reworded: [
+  typeof CONNECTION_FAILED,
+  typeof INVALID_ANSWER,
+  typeof NOT_JSON,
+  typeof UNAUTHENTICATED_USER,
+] = ['Other words.', 'Other words.', 'Other words.', 'Other words.'];
+const code: typeof INVALID_ANSWER_CODE = 'invalid_answer';
+// @ts-expect-error A code is its literal.
+const otherCode: typeof INVALID_ANSWER_CODE = 'other';
+
 test("the package's own types fit the grid's onPrompt and apiRef", () => {
   expect(typeof onPrompt).toBe('function');
   expect(withApiRef({ current: null }).apiRef?.current).toBeNull();
-  expect([fromGrid, fromStock, premiumRef, proRef, sameAsTheGrid, breaking]).toHaveLength(6);
+  expect([
+    fromGrid,
+    fromStock,
+    premiumRef,
+    proRef,
+    sameAsTheGrid,
+    breaking,
+    reworded,
+    code,
+    otherCode,
+  ]).toHaveLength(9);
 });
