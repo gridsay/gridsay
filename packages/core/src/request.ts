@@ -11,13 +11,13 @@ export type RequestHeaders = Record<string, string>;
 
 /** What every helper takes to authenticate a request and to fill `options` of the prompt body. */
 export type RequestOptions = {
-  headers?: RequestHeaders | (() => RequestHeaders | Promise<RequestHeaders>) | undefined;
-  publishableKey?: string | undefined;
+  headers?: RequestHeaders | (() => RequestHeaders | Promise<RequestHeaders>);
+  publishableKey?: string;
   /** The end user's token. Nothing (`null`, `undefined` or `''`) means signed out. */
-  getToken?: (() => string | null | undefined | Promise<string | null | undefined>) | undefined;
-  additionalContext?: string | undefined;
-  privateMode?: boolean | undefined;
-  referenceId?: string | undefined;
+  getToken?: () => string | null | undefined | Promise<string | null | undefined>;
+  additionalContext?: string;
+  privateMode?: boolean;
+  referenceId?: string;
 };
 
 /**

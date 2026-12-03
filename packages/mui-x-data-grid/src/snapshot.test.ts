@@ -65,7 +65,7 @@ test('lists only columns with a restriction or options', () => {
       getOptionValue: (option) =>
         typeof option === 'object' && 'id' in option ? option.id : option,
       getOptionLabel: (option) =>
-        typeof option === 'object' && 'name' in option ? option.name : String(option),
+        typeof option === 'object' && 'name' in option ? String(option.name) : String(option),
     }),
     column('broken', {
       type: 'singleSelect',

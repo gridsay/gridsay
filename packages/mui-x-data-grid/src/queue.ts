@@ -1,4 +1,4 @@
-import type { PromptData } from '@gridsay/core';
+import { GridsayError, type PromptData } from '@gridsay/core';
 import type { Grid } from './boundary';
 import { adapt, type GridApi } from './grid';
 
@@ -23,8 +23,24 @@ type Send = (
 ) => Promise<Sent>;
 type Call = { asked?: string | undefined; received?: string | undefined };
 
-export const finish = (grid: Grid | null, data: PromptData) =>
-  grid?.mounted() ? adapt(grid, data) : { response: data, applied: Promise.resolve() };
+/** `ask` rejects with this, code `UNMOUNTED_CODE`, when the grid was unmounted before its answer arrived. */
+export const UNMOUNTED = 'The grid was closed before this answer arrived.';
+export const UNMOUNTED_CODE = 'unmounted';
+
+/**
+ * The answer for the grid, or a rejection when that grid is no longer the one on `apiRef`: the
+ * grid applies a resolved answer itself, through its own change callbacks, which may set state
+ * the next grid shares. So a late answer must never resolve.
+ */
+export async function finish(grid: Grid | null, data: PromptData): Promise<Sent> {
+  if (!grid) return { response: data, applied: Promise.resolve() };
+  const unmounted = () => new GridsayError(UNMOUNTED, { code: UNMOUNTED_CODE });
+  if (!grid.mounted()) throw unmounted();
+  const sent = await adapt(grid, data);
+  // Unmounted during the helper's own steps (leaving pivot mode waits for the grid).
+  if (!grid.mounted()) throw unmounted();
+  return sent;
+}
 
 type Line = { api: GridApi | null; queue: Promise<unknown>; pending?: Call | undefined };
 

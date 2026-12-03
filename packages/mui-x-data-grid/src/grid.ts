@@ -2,25 +2,50 @@ import type { PromptData } from '@gridsay/core';
 import type { Grid } from './boundary';
 
 // Declared here, not taken from the grid's types, so a grid release cannot change this package's API.
+// Each mirrors @mui/x-data-grid-premium 9.18.0's own shape where that needs neither its types nor
+// `any`; the type test checks MUI's types fit, with `strict` and with `exactOptionalPropertyTypes`.
 type RowId = string | number;
-type ValueOption = string | number | Record<string, unknown>;
+// Any object, as MUI's `ValueOptions` accepts (a named interface included).
+type ValueOption = string | number | object;
+/** MUI's `GridFilterItem['operator']`: its operators, or any other string. */
+type FilterOperator =
+  | 'contains'
+  | 'doesNotContain'
+  | 'equals'
+  | 'doesNotEqual'
+  | 'startsWith'
+  | 'endsWith'
+  | '='
+  | '!='
+  | '>'
+  | '>='
+  | '<'
+  | '<='
+  | 'is'
+  | 'not'
+  | 'after'
+  | 'onOrAfter'
+  | 'before'
+  | 'onOrBefore'
+  | 'isEmpty'
+  | 'isNotEmpty'
+  | 'isAnyOf'
+  | (string & {});
 
 /** The column properties the helper reads. */
 export type Column = {
   field: string;
-  type?: string | undefined;
-  filterable?: boolean | undefined;
-  sortable?: boolean | undefined;
-  groupable?: boolean | undefined;
-  pivotable?: boolean | undefined;
-  aggregable?: boolean | undefined;
-  availableAggregationFunctions?: string[] | undefined;
-  filterOperators?:
-    | readonly { value: string; requiresFilterValue?: boolean | undefined }[]
-    | undefined;
-  valueOptions?: ValueOption[] | ((params: { field: string }) => ValueOption[]) | undefined;
-  getOptionValue?: ((option: ValueOption) => unknown) | undefined;
-  getOptionLabel?: ((option: ValueOption) => unknown) | undefined;
+  type?: string;
+  filterable?: boolean;
+  sortable?: boolean;
+  groupable?: boolean;
+  pivotable?: boolean;
+  aggregable?: boolean;
+  availableAggregationFunctions?: string[];
+  filterOperators?: readonly { value: string; requiresFilterValue?: boolean }[];
+  valueOptions?: ValueOption[] | ((params: { field: string }) => ValueOption[]);
+  getOptionValue?: (option: ValueOption) => unknown;
+  getOptionLabel?: (option: ValueOption) => string;
 };
 
 /** The part of the grid API the helper reads and drives: what `apiRef` must point to. */
@@ -28,40 +53,31 @@ export type GridApi = {
   getAllColumns: () => Column[];
   getSortedRowIds: () => RowId[];
   getRowNode: (id: RowId) => { type: string } | null;
-  setRowSelectionModel: (model: { type: 'include'; ids: Set<RowId> }) => void;
+  setRowSelectionModel: (model: { type: 'include' | 'exclude'; ids: Set<RowId> }) => void;
   setAggregationModel: (model: Record<string, string>) => void;
-  setPivotActive: (active: boolean) => void;
+  setPivotActive: (active: boolean | ((prev: boolean) => boolean)) => void;
   subscribeEvent: (event: 'rowsSet' | 'aggregationModelChange', handler: () => void) => () => void;
   state: {
     filter: {
-      filteredRowsLookup: Record<RowId, boolean>;
+      filteredRowsLookup: Record<RowId, false>;
       filterModel: {
-        items: readonly {
-          id?: string | number | undefined;
-          field: string;
-          operator: string;
-          value?: unknown;
-        }[];
-        logicOperator?: string | undefined;
+        items: { id?: number | string; field: string; operator: FilterOperator; value?: unknown }[];
+        logicOperator?: string;
       };
     };
-    sorting: { sortModel: readonly { field: string; sort?: 'asc' | 'desc' | null | undefined }[] };
-    rowGrouping: { model: readonly string[] };
+    sorting: { sortModel: readonly { field: string; sort: 'asc' | 'desc' | null | undefined }[] };
+    rowGrouping: { model: string[] };
     aggregation: { model: Record<string, string> };
     pivoting: {
       active: boolean;
       model: {
-        columns: readonly {
-          field: string;
-          sort?: 'asc' | 'desc' | undefined;
-          hidden?: boolean | undefined;
-        }[];
-        rows: readonly { field: string; hidden?: boolean | undefined }[];
-        values: readonly { field: string; aggFunc: string; hidden?: boolean | undefined }[];
+        columns: { field: string; sort?: 'asc' | 'desc'; hidden?: boolean }[];
+        rows: { field: string; hidden?: boolean }[];
+        values: { field: string; aggFunc: string; hidden?: boolean }[];
       };
     };
     chartsIntegration: { activeChartId: string };
-    rows: { loading?: boolean | undefined };
+    rows: { loading?: boolean };
   };
 };
 

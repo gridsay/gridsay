@@ -11,7 +11,7 @@ import {
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
 import { type Failure, Grid, type Member } from './boundary';
 import { type GridApi, gridWarning } from './grid';
-import { finish, oneAtATime, type PromptResolver } from './queue';
+import { finish, oneAtATime, type PromptResolver, UNMOUNTED, UNMOUNTED_CODE } from './queue';
 import { readSnapshot } from './snapshot';
 
 export {
@@ -26,7 +26,7 @@ export {
   UNAUTHENTICATED_USER_CODE,
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
-export type { PromptResolver } from './queue';
+export { type PromptResolver, UNMOUNTED, UNMOUNTED_CODE } from './queue';
 
 export type PromptResolverOptions = {
   /** Where the prompt is posted: your own proxy route, or the Gridsay gateway. */
@@ -45,10 +45,20 @@ export type PromptResolverOptions = {
   referenceId?: string | undefined;
 };
 
+/** These options admit an explicit `undefined`; core's, as published, do not: such entries go. */
+function requestOptionsOf(options: PromptResolverOptions): RequestOptions {
+  const result: RequestOptions = {};
+  for (const [key, value] of Object.entries(options)) {
+    if (value !== undefined) Object.assign(result, { [key]: value });
+  }
+  return result;
+}
+
 /** Replaces `unstable_gridDefaultPromptResolver` as the grid's `onPrompt`. */
 export function createPromptResolver(options: PromptResolverOptions): PromptResolver {
   const { url, apiRef } = options;
-  const promptOptions = promptOptionsOf(options);
+  const requestOptions = requestOptionsOf(options);
+  const promptOptions = promptOptionsOf(requestOptions);
   // Each part of the grid that fails is reported once per resolver, by the first question to meet
   // it (its owner), once that question has settled, whatever it ended in. The first question to
   // meet any failure prints the full warning; other owners print one short line per part.
@@ -95,8 +105,9 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     try {
       const body: PromptRequest = { context, query, options: promptOptions };
       if (conversationId !== undefined) body.conversationId = conversationId;
-      // A grid unmounted while this question waited in line is not described, nor touched later.
-      if (grid?.mounted()) {
+      // A grid unmounted while this question waited in line: refused before anything is sent.
+      if (grid && !grid.mounted()) throw new GridsayError(UNMOUNTED, { code: UNMOUNTED_CODE });
+      if (grid) {
         const columns = grid.columns();
         body.grid = readSnapshot(grid, columns, grid.switches());
       }
@@ -111,7 +122,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
   async function ask(body: PromptRequest, grid: Grid | null) {
     const init = {
       method: 'POST',
-      headers: await requestHeaders(options),
+      headers: await requestHeaders(requestOptions),
       body: JSON.stringify(body),
     };
     let response: Response;

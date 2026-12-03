@@ -703,7 +703,7 @@ describe('the one warning', () => {
       ],
     ]);
     release();
-    await asked;
+    await expect(asked).rejects.toMatchObject({ code: 'unmounted' });
     await ticks();
     expect(warn).toHaveBeenCalledTimes(2);
     const [message, ...thrown] = warn.mock.calls[1] ?? [];
@@ -859,6 +859,37 @@ describe('the grid changing or failing around an answer', () => {
     fetch.mockRestore();
   });
 
+  test("a late answer for an unmounted grid never reaches the replacement's controlled state", async () => {
+    const fetch = mockFetch();
+    const { gate, release } = gated();
+    reply = async (index) => {
+      if (index === 0) {
+        await gate;
+        return json({ ok: true, data: answer({ grouping: [{ column: 'country' }] }) });
+      }
+      return json({ ok: true, data: answer() });
+    };
+    // Controlled grouping state, shared by both mounts: the grid applies a resolved answer to it
+    // through its own change callback, as MUI does with `onRowGroupingModelChange`.
+    const shared = { grouping: [] as string[] };
+    const applied = (asked: Promise<PromptData>) =>
+      asked.then((data) => {
+        shared.grouping = data.grouping.map((g) => g.column);
+      });
+    const first = fakeGrid();
+    const apiRef: { current: GridApi | null } = { current: first.api };
+    const onPrompt = resolver({ apiRef });
+    const late = applied(onPrompt('group by country', '[]'));
+    await ticks();
+    apiRef.current = fakeGrid().api;
+    await applied(onPrompt('show everything', '[]'));
+    expect(shared.grouping).toEqual([]);
+    release();
+    await expect(late).rejects.toMatchObject({ code: 'unmounted' });
+    expect(shared.grouping).toEqual([]);
+    fetch.mockRestore();
+  });
+
   test('a question that waited in line for a grid unmounted meanwhile never reads it', async () => {
     const fetch = mockFetch();
     const { gate, release } = gated();
@@ -880,9 +911,10 @@ describe('the grid changing or failing around an answer', () => {
     await ticks();
     apiRef.current = null;
     release();
-    await Promise.all([first, second]);
+    await expect(first).rejects.toMatchObject({ code: 'unmounted' });
+    await expect(second).rejects.toMatchObject({ code: 'unmounted' });
     expect(reads).toBe(1);
-    expect(bodyOf(1).grid).toBeUndefined();
+    expect(sent).toHaveLength(1);
     fetch.mockRestore();
   });
 
@@ -916,7 +948,7 @@ describe('the grid changing or failing around an answer', () => {
     await ticks();
     expect(warn).not.toHaveBeenCalled();
     release();
-    await asked;
+    await expect(asked).rejects.toMatchObject({ code: 'unmounted' });
     await ticks();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]?.slice(1)).toEqual([firstError]);
@@ -926,7 +958,7 @@ describe('the grid changing or failing around an answer', () => {
 });
 
 describe('a grid unmounted while a question is out', () => {
-  test('is not touched: no leaving pivot mode, no selection, and the answer still resolves', async () => {
+  test('is not touched: no leaving pivot mode, no selection, and its answer is refused', async () => {
     const fetch = mockFetch();
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -944,7 +976,7 @@ describe('a grid unmounted while a question is out', () => {
     await ticks();
     apiRef.current = null;
     release();
-    await expect(asked).resolves.toMatchObject({ conversationId: 'c1' });
+    await expect(asked).rejects.toMatchObject({ code: 'unmounted' });
     await ticks();
     expect(grid.grid.pivotChanges).toEqual([]);
     expect(grid.grid.selected).toBeUndefined();
@@ -975,7 +1007,7 @@ describe('a grid unmounted while a question is out', () => {
     expect(sent).toHaveLength(2);
     expect(bodyOf(1).conversationId).toBeUndefined();
     release();
-    await expect(first).resolves.toMatchObject({ conversationId: 'conv-0' });
+    await expect(first).rejects.toMatchObject({ code: 'unmounted' });
     await ticks();
     // The old reply touches neither grid.
     expect(old.grid.selected).toBeUndefined();
@@ -1073,6 +1105,7 @@ test("every exported code is lower snake case, and only the sign-in one is the g
     NOT_JSON_CODE: 'not_json',
     INVALID_ANSWER_CODE: 'invalid_answer',
     UNEXPECTED_ERROR_CODE: 'unexpected_error',
+    UNMOUNTED_CODE: 'unmounted',
   });
   for (const [name, code] of Object.entries(codes)) {
     expect(code).toMatch(/^[a-z]+(_[a-z]+)*$/);

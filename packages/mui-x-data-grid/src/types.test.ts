@@ -1,7 +1,9 @@
+import type { PromptData } from '@gridsay/core';
 import type {
   DataGridPremiumProps,
   GridApiPremium,
   GridApiPro,
+  GridLogicOperator,
   unstable_gridDefaultPromptResolver,
   useGridApiRef,
 } from '@mui/x-data-grid-premium';
@@ -37,8 +39,50 @@ const proRef = (apiRef: RefObject<GridApiPro>): PromptResolverOptions => ({
   apiRef,
 });
 
+type Api = NonNullable<NonNullable<PromptResolverOptions['apiRef']>['current']>;
+type Item<T extends readonly unknown[]> = T[number];
+
+// Code that takes the grid's type from the options keeps what MUI 9.18.0's types allow.
+const sameAsTheGrid = (api: Api) => {
+  api.setRowSelectionModel({ type: 'exclude', ids: new Set(['a']) });
+  api.setPivotActive((previous) => !previous);
+  api.state.rowGrouping.model.push('country');
+  api.state.filter.filterModel.items.push({ field: 'country', operator: 'isAnyOf', value: [] });
+  api.state.pivoting.model.rows.push({ field: 'country' });
+  const filtered: false | undefined = api.state.filter.filteredRowsLookup.a;
+  const direction: 'asc' | 'desc' | null | undefined = api.state.sorting.sortModel[0]?.sort;
+  // @ts-expect-error As in MUI, `sort` is required: it may be undefined, not absent.
+  const unsorted: Item<Api['state']['sorting']['sortModel']> = { field: 'country' };
+  const operator: Item<Api['state']['filter']['filterModel']['items']>['operator'] = 'isAnyOf';
+  const label: string | undefined = api.getAllColumns()[0]?.getOptionLabel?.('Sales');
+  interface Named {
+    id: number;
+    name: string;
+  }
+  const named: Named[] = [{ id: 1, name: 'One' }];
+  const column: Item<ReturnType<Api['getAllColumns']>> = { field: 'code', valueOptions: named };
+  return [filtered, direction, unsorted, operator, label, column];
+};
+
+// What 1.0.0 changes, listed in its release notes as breaking.
+const breaking = (api: Api, options: PromptResolverOptions, answer: PromptData) => {
+  // @ts-expect-error A filter value reads as `unknown` (MUI: `any`).
+  api.state.filter.filterModel.items[0]?.value.trim();
+  // @ts-expect-error `getOptionValue` returns `unknown` (MUI: `any`).
+  api.getAllColumns()[0]?.getOptionValue?.('Sales').trim();
+  // @ts-expect-error An answer's pivot is the whole model or `{}`, as Gridsay's `PromptData` says.
+  const pivot: PromptData['pivoting'] = { rows: ['country'] };
+  // @ts-expect-error `logicOperator` reads as a string (MUI: its `GridLogicOperator` enum).
+  const logic: GridLogicOperator | undefined = api.state.filter.filterModel.logicOperator;
+  // @ts-expect-error A row node is `{ type }` only (MUI: the whole tree node).
+  const depth: number | undefined = api.getRowNode('a')?.depth;
+  // @ts-expect-error An option may be an explicit `undefined`: `in` no longer proves it is set.
+  if ('publishableKey' in options) options.publishableKey.trim();
+  return [pivot, answer, logic, depth];
+};
+
 test("the package's own types fit the grid's onPrompt and apiRef", () => {
   expect(typeof onPrompt).toBe('function');
   expect(withApiRef({ current: null }).apiRef?.current).toBeNull();
-  expect([fromGrid, fromStock, premiumRef, proRef]).toHaveLength(4);
+  expect([fromGrid, fromStock, premiumRef, proRef, sameAsTheGrid, breaking]).toHaveLength(6);
 });

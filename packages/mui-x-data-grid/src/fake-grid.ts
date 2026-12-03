@@ -44,7 +44,8 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
       api.state.aggregation.model = model;
       for (const listener of [...listeners.aggregationModelChange]) listener();
     },
-    setPivotActive: (active) => {
+    setPivotActive: (next) => {
+      const active = typeof next === 'function' ? next(api.state.pivoting.active) : next;
       grid.pivotChanges.push(active);
       api.state.pivoting.active = active;
       // The grid restores its rows on the next render.

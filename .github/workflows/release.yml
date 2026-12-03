@@ -37,6 +37,8 @@ jobs:
       - run: pnpm test --filter=!@gridsay/example-ag-grid
       - run: pnpm build --filter=!@gridsay/example-ag-grid
       - run: pnpm check:package --filter=!@gridsay/example-ag-grid
+      # A patch must not change types: each patch's declarations must equal its npm version's.
+      - run: pnpm check:declarations
       # changeset publish tags each published version with an annotated tag, which needs an identity.
       - run: |
           git config user.name "github-actions[bot]"
