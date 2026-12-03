@@ -16,10 +16,9 @@ table. See [gridsay.com](https://gridsay.com).
 | [`@gridsay/core`](packages/core) | What the table packages share: `GridsayError`, the error sentences, the wire types | Used by the packages above |
 | [`@gridsay/cli`](packages/cli) | The `gridsay` command: signs in through your browser, creates a secret key, writes it to `.env.local` and adds the server route to a Next.js app | Not published yet |
 
-`@gridsay/ag-grid` is at 1.0.0 and follows semver under the rule in its README.
-`@gridsay/mui-x-data-grid` is at 1.0.0 and follows semver under the rule in its README.
-`@gridsay/core` and `@gridsay/tanstack-table` are at 0.1.0; their APIs may change before 1.0. All
-packages are ESM only and MIT licensed.
+`@gridsay/ag-grid` and `@gridsay/mui-x-data-grid` follow semver from 1.0.0, under the rule in each
+README. `@gridsay/core` and `@gridsay/tanstack-table` are 0.x: their APIs may change before 1.0.
+All packages are ESM only and MIT licensed.
 
 The helpers differ where their grids do. `@gridsay/ag-grid`'s `ask` resolves with an answer object
 (`{ explanation }`) and its `undo` is queued and asynchronous; `@gridsay/tanstack-table`'s `ask`

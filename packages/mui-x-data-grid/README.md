@@ -122,6 +122,10 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   same place: the same `url`, `publishableKey`, `privateMode`, `referenceId` and header values,
   where `headers` or `getToken` given as a function counts by being set, not by identity, so a
   resolver re-created on every render keeps its conversation; otherwise it starts without an id.
+  When an app keeps `aiAssistantConversations` in its own state and a second resolver asks while an
+  answer is being read, the grid writes that state from stale props: with MUI's own resolver and
+  with this helper alike, the overlapping prompt is lost from the conversation; the difference is
+  that with this helper the first prompt ends as successful instead of staying at "Processing…".
 
 ## When something goes wrong after the answer arrives
 
