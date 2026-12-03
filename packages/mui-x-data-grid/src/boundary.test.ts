@@ -4,7 +4,7 @@ import type { PromptData } from '@gridsay/core';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { gate, MEMBERS, type Member } from './boundary';
 import type { GridApi } from './grid';
-import { createPromptResolver, GridsayError, UNEXPECTED_ERROR_CODE } from './index';
+import { createPromptResolver } from './index';
 
 /** Longer than any wait the helper starts (15 s for a data source's rows). */
 const BOUND = 20_000;
@@ -54,6 +54,8 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
     detachedAt: -1,
     outside: [] as string[],
     after: [] as string[],
+    /** How many times each member was touched. */
+    reads: new Map<string, number>(),
   };
   // The set-up below resets once before question 1.
   let question = -1;
@@ -79,12 +81,21 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
   /** One access by the helper: it must be inside the gate, and none may follow a detach. */
   const note = (member: string) => {
     if (UNGATED.has(member)) return;
+    access.reads.set(member, (access.reads.get(member) ?? 0) + 1);
     if (gate.depth === 0) access.outside.push(member);
     if (access.detachedAt >= 0) access.after.push(member);
     access.count += 1;
     if (access.count === access.detachAt) detach();
   };
 
+  /** An object whose every own property read is noted as an access. */
+  const watched = <T extends object>(name: string, target: T): T =>
+    new Proxy(target, {
+      get(object, key, receiver) {
+        if (typeof key === 'string' && Object.hasOwn(object, key)) note(`${name}.${key}`);
+        return Reflect.get(object, key, receiver);
+      },
+    });
   const emit = (event: keyof typeof listeners) => {
     for (const listener of [...listeners[event]]) listener();
   };
@@ -120,20 +131,22 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
     getAllColumns: () => [
       { field: 'country' },
       { field: 'amount' },
-      {
+      // The app's own column definition: every property read, every option read and every call
+      // is an access, through the same gate.
+      watched('column', {
         field: 'status',
         type: 'singleSelect',
-        valueOptions: ['open', 'closed'],
-        // The app's own column functions: accesses too, through the same gate.
+        filterable: true,
+        valueOptions: watched('option', ['open', 'closed']),
         getOptionValue: (option: unknown) => {
-          note('column.getOptionValue');
+          note('call getOptionValue');
           return option;
         },
         getOptionLabel: (option: unknown) => {
-          note('column.getOptionLabel');
+          note('call getOptionLabel');
           return String(option);
         },
-      },
+      }),
     ],
     getSortedRowIds: () => ['a', 'b', 'c'],
     getRowNode: () => ({ type: 'leaf' }),
@@ -369,15 +382,6 @@ describe('every member of the grid, failing', () => {
     // Every question settles within the bound.
     expect(outcomes.every(Boolean)).toBe(true);
 
-    if (member === 'getAllColumns') {
-      // The one read that refuses a question: nothing can be described without the columns.
-      const refused = mode === 'throws later' ? outcomes.slice(1) : outcomes;
-      for (const outcome of refused) {
-        expect(outcome?.error).toBeInstanceOf(GridsayError);
-        expect(outcome?.error).toMatchObject({ code: UNEXPECTED_ERROR_CODE });
-      }
-      return;
-    }
     if (member === 'rootProps.dataSource' && mode === 'missing') {
       // Optional: absent is "no data source", not a failure.
       expect(warnings).toEqual([]);
@@ -482,6 +486,31 @@ describe('every access goes through the one gate, and none follows a detach', ()
       expect(access.count).toBeGreaterThan(10);
       expect(access.count).toBeLessThan(MOST_ACCESSES);
       expect(outcome?.answer).toBeDefined();
+    },
+  );
+
+  test.each(['pivot', 'dataSource'] as const)(
+    "%s grid: the app's column is read once, its functions called once per option",
+    async (kind) => {
+      const { access } = await once(kind, Number.POSITIVE_INFINITY);
+      const column = [...access.reads].filter(([member]) => /^(column|option)\./.test(member));
+      expect(column.map(([member]) => member).sort()).toEqual(
+        [
+          'column.field',
+          'column.filterOperators',
+          'column.filterable',
+          'column.getOptionLabel',
+          'column.getOptionValue',
+          'column.type',
+          'column.valueOptions',
+          'option.0',
+          'option.1',
+          'option.length',
+        ].filter((member) => member !== 'column.filterOperators'),
+      );
+      for (const [member, count] of column) expect(count, member).toBe(1);
+      expect(access.reads.get('call getOptionValue')).toBe(2);
+      expect(access.reads.get('call getOptionLabel')).toBe(2);
     },
   );
 

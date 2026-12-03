@@ -63,12 +63,9 @@ test('lists only columns with a restriction or options', () => {
       getOptionLabel: (option) =>
         typeof option === 'object' && 'name' in option ? String(option.name) : String(option),
     }),
-    column('broken', {
-      type: 'singleSelect',
-      valueOptions: () => {
-        throw new Error('needs a row');
-      },
-    }),
+    column('tags', { type: 'multiSelect', valueOptions: ['red', { value: 'b', label: 'Blue' }] }),
+    // Options on a column of another type mean nothing to the grid, and are not sent.
+    column('note', { valueOptions: ['ignored'] }),
   ];
   const snapshot = snapshotOf(api);
   expect(snapshot.columns).toEqual({
@@ -88,6 +85,12 @@ test('lists only columns with a restriction or options', () => {
       ],
     },
     code: { options: [{ value: 1, label: 'One' }] },
+    tags: {
+      options: [
+        { value: 'red', label: 'red' },
+        { value: 'b', label: 'Blue' },
+      ],
+    },
   });
   expect(gridSnapshotSchema.safeParse(snapshot).success).toBe(true);
 });

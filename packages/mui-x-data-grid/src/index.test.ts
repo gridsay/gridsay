@@ -3,6 +3,7 @@
 import { getHeapSnapshot } from 'node:v8';
 import type { PromptData, PromptRequest } from '@gridsay/core';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { gate } from './boundary';
 import { fakeGrid } from './fake-grid';
 import type { GridApi } from './grid';
 import * as api from './index';
@@ -18,7 +19,6 @@ import {
   type PromptResolverOptions,
   UNAUTHENTICATED_USER,
   UNAUTHENTICATED_USER_CODE,
-  UNEXPECTED_ERROR_CODE,
 } from './index';
 import { QUEUE_WAIT_MS } from './queue';
 
@@ -515,17 +515,65 @@ describe('what the page throws never reaches the user as it is', () => {
     },
   });
 
-  test('getAllColumns that throws: unexpected_error, the cause, nothing sent', async () => {
+  test.each([
+    [
+      'getAllColumns that throws',
+      (grid: ReturnType<typeof fakeGrid>) => failing(grid).getAllColumns(),
+    ],
+    [
+      'a GridsayError of the app thrown from getAllColumns',
+      (grid: ReturnType<typeof fakeGrid>) => {
+        grid.api.getAllColumns = () => {
+          throw new GridsayError('Not the helper', { code: 'app_code' as never });
+        };
+      },
+    ],
+    [
+      'a throwing valueOptions',
+      (grid: ReturnType<typeof fakeGrid>) => {
+        grid.grid.columns = [
+          {
+            field: 'status',
+            type: 'singleSelect',
+            valueOptions: () => {
+              throw new Error('needs a row');
+            },
+          },
+        ];
+      },
+    ],
+  ])('%s: no description, the question goes out and settles, one warning', async (_name, set) => {
     const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const grid = fakeGrid();
-    failing(grid).getAllColumns();
-    const error = await resolver({ apiRef: { current: grid.api } })('q', '[]').catch(
-      (caught: unknown) => caught,
-    );
-    expect(error).toBeInstanceOf(GridsayError);
-    expect(error).toMatchObject({ message: INVALID_ANSWER, code: UNEXPECTED_ERROR_CODE });
-    expect((error as Error).cause).toBeInstanceOf(Error);
-    expect(sent).toHaveLength(0);
+    set(grid);
+    await expect(resolver({ apiRef: { current: grid.api } })('q', '[]')).resolves.toMatchObject({
+      conversationId: 'c1',
+    });
+    await ticks();
+    expect(sent).toHaveLength(1);
+    expect(bodyOf().grid).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    fetch.mockRestore();
+  });
+
+  test('an apiRef whose current throws: a promise, no description, one warning per resolver', async () => {
+    const fetch = mockFetch();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const apiRef = {
+      get current(): GridApi {
+        throw new Error('ref read too early');
+      },
+    };
+    const onPrompt = resolver({ apiRef });
+    const first = onPrompt('one', '[]');
+    expect(first).toBeInstanceOf(Promise);
+    await expect(first).resolves.toMatchObject({ conversationId: 'c1' });
+    await expect(onPrompt('two', '[]')).resolves.toMatchObject({ conversationId: 'c1' });
+    expect(sent).toHaveLength(2);
+    expect(bodyOf(0).grid).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('apiRef.current');
     fetch.mockRestore();
   });
 
@@ -642,6 +690,50 @@ describe('what the page throws never reaches the user as it is', () => {
       expect(String(warn.mock.calls[0]?.[0])).toContain('privateApi');
     }
     warn.mockRestore();
+    fetch.mockRestore();
+  });
+});
+
+describe('what the app gives is read once, inside the gate, and copied', () => {
+  /** An array whose element reads are recorded, with whether each was inside the gate. */
+  const recorded = <T>(items: T[]) => {
+    const reads: { index: number; inside: boolean }[] = [];
+    const array = new Proxy(items, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) {
+          reads.push({ index: Number(key), inside: gate.depth > 0 });
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    return { array, reads };
+  };
+
+  test('a numeric filter value is copied inside the gate, not serialized from the app', async () => {
+    const fetch = mockFetch();
+    const grid = fakeGrid();
+    const { array, reads } = recorded([1, 2]);
+    grid.api.state.filter.filterModel = {
+      items: [{ field: 'amount', operator: 'isAnyOf', value: array }],
+    } as never;
+    await resolver({ apiRef: { current: grid.api } })('q', '[]');
+    expect(bodyOf().grid?.state?.filters).toEqual([
+      { column: 'amount', operator: 'isAnyOf', value: [1, 2] },
+    ]);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.filter((read) => !read.inside)).toEqual([]);
+    fetch.mockRestore();
+  });
+
+  test('options past the 500th are never read', async () => {
+    const fetch = mockFetch();
+    const grid = fakeGrid();
+    const { array, reads } = recorded(Array.from({ length: 600 }, (_, i) => `option ${i}`));
+    grid.grid.columns = [{ field: 'status', type: 'singleSelect', valueOptions: array }];
+    await resolver({ apiRef: { current: grid.api } })('q', '[]');
+    expect(bodyOf().grid?.columns?.status?.options).toHaveLength(500);
+    expect(Math.max(...reads.map((read) => read.index))).toBe(499);
+    expect(reads.filter((read) => !read.inside)).toEqual([]);
     fetch.mockRestore();
   });
 });

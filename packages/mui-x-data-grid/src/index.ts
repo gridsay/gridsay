@@ -8,7 +8,7 @@ import {
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
-import { Grid, Undescribed } from './boundary';
+import { Grid } from './boundary';
 import { type GridApi, gridWarning } from './grid';
 import { finish, oneAtATime, type PromptResolver, type Sent } from './queue';
 import { readSnapshot } from './snapshot';
@@ -161,7 +161,8 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
         // Checked once more after the last read: a grid that left during it is not described.
         if (!grid.detached && grid.connected()) body.grid = described;
       } catch (error) {
-        if (!(error instanceof Undescribed)) throw error;
+        // Whatever was thrown, and whatever its class: the question goes out undescribed.
+        grid.undescribed(error);
       }
     }
     const init = { method: 'POST', headers, body: JSON.stringify(body) };
@@ -175,5 +176,16 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     return finish(grid, data);
   }
 
-  return oneAtATime(send, () => apiRef?.current ?? null);
+  // An `apiRef` that throws when read is a grid the helper cannot see: reported once, not described.
+  let unreadable = false;
+  const gridOf = () => {
+    try {
+      return apiRef?.current ?? null;
+    } catch (error) {
+      if (!unreadable) console.warn(gridWarning(['apiRef.current']), error);
+      unreadable = true;
+      return null;
+    }
+  };
+  return oneAtATime(send, gridOf);
 }

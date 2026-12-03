@@ -17,40 +17,66 @@ const FUNCTIONS: string[] = ['avg', 'sum', 'min', 'max', 'size'];
 const isFunction = (fn: string): fn is AggregationFunction => FUNCTIONS.includes(fn);
 const isGenerated = (field: string) => field.startsWith('__') && field.endsWith('__');
 
+/** A filter operator as copied from a column: what the helper needs, and nothing reachable. */
+type Operator = { value: unknown; requiresFilterValue: unknown };
+
+/** A column as copied, once, from the app's definition. */
+type Copied = { field: string; limits: GridColumnLimits; operators: Operator[] };
+
+const OPTIONS = 500;
+const AGGREGATION_FUNCTIONS = 32;
+const OPERATORS = 64;
+
 /**
- * A singleSelect's options, read as MUI reads them: `valueOptions` called as the column's method
- * with `{ field }`, and the column's own `getOptionValue` and `getOptionLabel` as its methods (the
- * grid gives every singleSelect column its type's defaults, which these fallbacks match).
+ * One read of a property of something the app gave, with the grid checked just before it: nothing
+ * the app holds is read once the grid has left the document.
  */
-function readOptions(grid: Grid, column: Column): Option[] {
-  let given: unknown;
-  try {
-    given =
-      typeof column.valueOptions === 'function'
-        ? column.valueOptions({ field: column.field })
-        : column.valueOptions;
-  } catch {
-    // Options computed from a row (MUI passes one only for a cell) are left out, as documented.
-    grid.still();
-    return [];
-  }
+function at(grid: Grid, object: unknown, key: string | number): unknown {
   grid.still();
+  return (object as Record<string | number, unknown>)[key];
+}
+
+/** At most `limit` elements of an array, each read once by index: no iterator, nothing past the limit. */
+function firstOf(grid: Grid, given: unknown, limit: number): unknown[] {
   if (!Array.isArray(given)) return [];
+  const length = Math.min(Number(at(grid, given, 'length')) || 0, limit);
+  const copy: unknown[] = [];
+  for (let i = 0; i < length; i++) copy.push(at(grid, given, i));
+  return copy;
+}
+
+/** Calls one of the app's column functions as MUI does: as the column's method. */
+function call(grid: Grid, fn: unknown, column: Column, argument: unknown): unknown {
+  grid.still();
+  return (fn as (this: Column, argument: unknown) => unknown).call(column, argument);
+}
+
+/**
+ * A select column's options, read as MUI reads them: `valueOptions` called as the column's method
+ * with `{ field }`, then the column's `getOptionValue` and `getOptionLabel` as its methods, once
+ * per option, for at most the first 500 options. Without them, MUI's defaults for the type.
+ */
+function readOptions(grid: Grid, column: Column, field: string): Option[] {
+  const valueOptions = at(grid, column, 'valueOptions');
+  const getValue = at(grid, column, 'getOptionValue');
+  const getLabel = at(grid, column, 'getOptionLabel');
+  const given =
+    typeof valueOptions === 'function' ? call(grid, valueOptions, column, { field }) : valueOptions;
   const options: Option[] = [];
-  for (const option of given) {
-    if (options.length >= 500) break;
-    grid.still();
-    const value: unknown = column.getOptionValue
-      ? column.getOptionValue(option)
-      : isRecord(option)
-        ? option.value
-        : option;
-    grid.still();
-    const label: unknown = column.getOptionLabel
-      ? column.getOptionLabel(option)
-      : isRecord(option)
-        ? option.label
-        : option;
+  for (const option of firstOf(grid, given, OPTIONS)) {
+    const object = isRecord(option);
+    const value =
+      typeof getValue === 'function'
+        ? call(grid, getValue, column, option)
+        : object
+          ? at(grid, option, 'value')
+          : option;
+    const label =
+      typeof getLabel === 'function'
+        ? call(grid, getLabel, column, option)
+        : object
+          ? at(grid, option, 'label')
+          : String(option);
     const text = typeof label === 'number' ? String(label) : label;
     if (typeof text !== 'string' || text.length > 255) continue;
     if (typeof value === 'number' || (typeof value === 'string' && value.length <= 255)) {
@@ -60,16 +86,35 @@ function readOptions(grid: Grid, column: Column): Option[] {
   return options;
 }
 
-function readLimits(grid: Grid, column: Column): GridColumnLimits {
+/** Copies what the description needs from one column, reading each property once. */
+function copyColumn(grid: Grid, column: Column): Copied | undefined {
+  const field = at(grid, column, 'field');
+  if (typeof field !== 'string' || isGenerated(field) || field.length > 255) return undefined;
+  const type = at(grid, column, 'type');
   const limits: GridColumnLimits = {};
   for (const flag of ['filterable', 'sortable', 'groupable', 'pivotable', 'aggregable'] as const) {
-    if (column[flag] === false) limits[flag] = false;
+    if (at(grid, column, flag) === false) limits[flag] = false;
   }
-  const functions = column.availableAggregationFunctions?.filter((fn) => fn.length <= 64);
-  if (functions) limits.aggregationFunctions = functions.slice(0, 32);
-  const options = readOptions(grid, column);
-  if (options.length > 0) limits.options = options;
-  return limits;
+  const available = at(grid, column, 'availableAggregationFunctions');
+  if (Array.isArray(available)) {
+    limits.aggregationFunctions = firstOf(grid, available, AGGREGATION_FUNCTIONS).filter(
+      (fn): fn is string => typeof fn === 'string' && fn.length <= 64,
+    );
+  }
+  if (type === 'singleSelect' || type === 'multiSelect') {
+    const options = readOptions(grid, column, field);
+    if (options.length > 0) limits.options = options;
+  }
+  const operators = firstOf(grid, at(grid, column, 'filterOperators'), OPERATORS).map(
+    (operator): Operator =>
+      isRecord(operator)
+        ? {
+            value: at(grid, operator, 'value'),
+            requiresFilterValue: at(grid, operator, 'requiresFilterValue'),
+          }
+        : { value: undefined, requiresFilterValue: undefined },
+  );
+  return { field, limits, operators };
 }
 
 function toFilterValue(value: unknown): FilterValue | undefined {
@@ -77,8 +122,10 @@ function toFilterValue(value: unknown): FilterValue | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value.toISOString();
   if (!Array.isArray(value)) return undefined;
-  if (value.every((item) => typeof item === 'number')) return value;
-  const texts = value.map(toText);
+  // Copied, element by element: nothing the app holds goes into the request by reference.
+  const items: unknown[] = Array.from({ length: value.length }, (_, i) => value[i]);
+  if (items.every((item) => typeof item === 'number')) return items as number[];
+  const texts = items.map(toText);
   // A value the helper cannot put into words is left out rather than guessed.
   return texts.every((text) => text !== undefined) ? (texts as string[]) : undefined;
 }
@@ -95,12 +142,12 @@ function toText(value: unknown): string | undefined {
 
 function readFilters(
   items: NonNullable<ReturnType<Grid['filterModel']>>['items'],
-  columns: Map<string, Column>,
+  operators: Map<string, Operator[]>,
 ): ColumnFilter[] {
   return items.flatMap((item) => {
     const valueless =
-      columns.get(item.field)?.filterOperators?.find((o) => o.value === item.operator)
-        ?.requiresFilterValue === false;
+      operators.get(item.field)?.find((o) => o.value === item.operator)?.requiresFilterValue ===
+      false;
     const value = valueless ? '' : toFilterValue(item.value);
     // The grid ignores an item that still lacks its value.
     if (
@@ -117,7 +164,7 @@ function readFilters(
  * The grid's current view, or undefined when part of it cannot be read: a partial state would
  * tell the server the missing part is empty, so it is left out whole.
  */
-function readState(grid: Grid, columns: Map<string, Column>): State | undefined {
+function readState(grid: Grid, operators: Map<string, Operator[]>): State | undefined {
   const filter = grid.filterModel();
   const sortModel = grid.sortModel();
   const rowGrouping = grid.rowGroupingModel();
@@ -129,7 +176,7 @@ function readState(grid: Grid, columns: Map<string, Column>): State | undefined 
   if (active && !model) return undefined;
 
   const state: State = {};
-  const filters = grid.column(() => readFilters(filter.items, columns));
+  const filters = grid.column(() => readFilters(filter.items, operators));
   if (filters.length > 0) state.filters = filters;
   if (filters.length > 1 && filter.or) state.filterOperator = 'or';
 
@@ -179,8 +226,8 @@ function switchedOff(on: Switches): GridFeature[] {
 }
 
 /**
- * What the grid allows and shows, from its columns (read first, by the caller: the one read that
- * may refuse a question), leaving out everything at its default and whatever cannot be read.
+ * What the grid allows and shows, from its columns, leaving out everything at its default and
+ * whatever of the grid's own state cannot be read.
  */
 export function readSnapshot(
   grid: Grid,
@@ -193,21 +240,17 @@ export function readSnapshot(
   if (on) disabled.push(...switchedOff(on));
   if (grid.activeChart() === '') disabled.push('charts');
 
-  // The columns are the app's own definitions: everything read from them goes through the gate.
-  const { columns, byField } = grid.column(() => {
-    const columns: NonNullable<GridSnapshot['columns']> = {};
-    const byField = new Map<string, Column>();
-    for (const column of allColumns) {
-      const field: unknown = column.field;
-      if (typeof field !== 'string' || isGenerated(field) || field.length > 255) continue;
-      byField.set(field, column);
-      const limits = readLimits(grid, column);
-      if (Object.keys(limits).length > 0) columns[field] = limits;
-      grid.still();
-    }
-    return { columns, byField };
+  // The app's column definitions, read once, inside the gate, into plain copies: a throw there, or
+  // the grid gone by the end of that read, and nothing is described.
+  const copied = grid.column(() => {
+    const list = firstOf(grid, allColumns, Number.POSITIVE_INFINITY) as Column[];
+    return list.flatMap((column) => copyColumn(grid, column) ?? []);
   });
-  const state = readState(grid, byField);
+  const columns: NonNullable<GridSnapshot['columns']> = {};
+  for (const { field, limits } of copied) {
+    if (Object.keys(limits).length > 0) columns[field] = limits;
+  }
+  const state = readState(grid, new Map(copied.map((c) => [c.field, c.operators])));
 
   const snapshot: GridSnapshot = {};
   if (disabled.length > 0) snapshot.disabled = disabled;

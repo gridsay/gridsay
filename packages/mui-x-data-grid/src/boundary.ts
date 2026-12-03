@@ -39,7 +39,7 @@ export type Member = (typeof MEMBERS)[number];
 
 /** A call into the grid that threw, or a part of it that is missing or not in the expected shape. */
 /** What failed: a listed member of the grid, or the app's own column functions. */
-export type Failure = { member: Member | 'column functions'; error: unknown };
+export type Failure = { member: Member | 'column functions' | 'the description'; error: unknown };
 
 /** Root props the grid always fills in, with its defaults, in the tested release. */
 const SWITCHES = [
@@ -188,21 +188,25 @@ export class Grid {
     if (!this.live()) throw new Undescribed();
   }
 
-  /** The columns. The one read that refuses a question when it throws: there is nothing to describe. */
+  /** The columns. When they cannot be read, whatever was thrown, the grid is not described. */
   columns(): Column[] {
     const api = this.live();
     if (!api) throw new Undescribed();
     gate.depth += 1;
-    let columns: unknown;
     try {
-      columns = api.getAllColumns();
+      const columns: unknown = api.getAllColumns();
+      return Array.isArray(columns) ? columns : fail('getAllColumns()');
     } catch (error) {
-      if (!this.live()) throw new Undescribed();
-      throw error;
+      if (this.live()) this.failed({ member: 'getAllColumns', error });
+      throw new Undescribed();
     } finally {
       gate.depth -= 1;
     }
-    return Array.isArray(columns) ? columns : fail('getAllColumns()');
+  }
+
+  /** Anything else thrown while describing the grid: reported, and the grid is not described. */
+  undescribed(error: unknown): void {
+    if (!(error instanceof Undescribed)) this.failed({ member: 'the description', error });
   }
 
   /**
