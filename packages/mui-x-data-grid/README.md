@@ -93,6 +93,7 @@ The helper's own failures, each code exported as `<NAME>_CODE` beside its senten
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. |
+| `unmounted` | `UNMOUNTED`: "The grid was closed before this answer arrived." | The grid the question was asked on was unmounted, or replaced on `apiRef`, before its answer arrived, or while the question waited behind another. Nothing of the answer reaches any grid, panel or state of yours. |
 
 An error from the gateway keeps the gateway's own code, `status`, `retryAfter` and `detail`.
 
@@ -197,10 +198,17 @@ exactly.
   option, a new error code.
 
 **What this package promises.** It is tested with `@mui/x-data-grid-premium` 9.18.0. With that
-version, and callbacks of yours that do not throw, an answer the panel shows as applied is what the
-grid shows. An error thrown by the grid or by your own callbacks is reported in the console and the
-step is skipped. On other grid versions the behaviour is best effort and failures are reported the
-same way; a change that makes nothing fail is not noticed.
+version, `apiRef` passed, callbacks of yours that do not throw, and any controlled state (such as
+`filterModel`) updated from the grid's change callbacks, an answer the panel shows as applied is
+what the grid shows. Without `apiRef` the helper cannot see the grid: an answer that leaves pivot
+mode can be overwritten when the grid restores what it showed before the pivot. With controlled
+state your callbacks do not update, the grid keeps your state while the panel reports the answer
+applied. An error thrown by the grid or by your own callbacks during the helper's own steps (reading
+the grid, leaving pivot mode, selecting the top rows, keeping a chart's aggregation) is reported in
+the console and that step is skipped; while the grid applies the answer itself, an error from your
+callbacks (such as `onSortModelChange`) is the grid's: it stops the answer there, the panel shows
+its text, and the helper does not see it. On other grid versions the behaviour is best effort and
+failures are reported the same way; a change that makes nothing fail is not noticed.
 
 Its own types (`PromptResolver`, what `apiRef` accepts) are declared in this package and do not
 change with the grid; they accept what 9.18.0's types do, with `strict` and with
