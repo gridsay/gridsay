@@ -217,6 +217,11 @@ To check this package's types against a release of the grid by hand, build it an
 `node packages/mui-x-data-grid/compat/check.mjs 9.18.0` (or `9` for the newest 9.x). It is not in
 CI, because it installs MUI X Data Grid Premium, a commercial package.
 
+`pnpm --filter @gridsay/mui-x-data-grid compare` runs each life-cycle scenario (unmount, a
+replacement, a re-key, a ref swap, two resolvers, strict mode, `<Activity>`, a portal move) on a
+real grid twice, with MUI's own resolver and with this helper, and checks that the grid, the
+panel and your callbacks see the same; it is run by hand for the same reason.
+
 Where this stands: [gridsay.com/features#status](https://gridsay.com/features#status). ESM only,
 no runtime dependencies besides `@gridsay/core`.
 
