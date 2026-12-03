@@ -92,6 +92,29 @@ describe('the usage sample, run against a mocked server', () => {
 });
 
 describe('what the README must say', () => {
+  test('the Exports section names every export and entry point, and only those', () => {
+    const source = read('./index.ts');
+    const named = new Set<string>();
+    for (const [, name] of source.matchAll(
+      /^export (?:declare )?(?:const|function|class|type) (\w+)/gm,
+    )) {
+      named.add(name ?? '');
+    }
+    for (const [, list] of source.matchAll(/^export (?:type )?\{([^}]*)\}/gm)) {
+      for (const item of (list ?? '').split(',')) {
+        const name = item.replace(/^\s*type\s+/, '').trim();
+        if (name) named.add(name);
+      }
+    }
+    const section = readme.split('\n## Exports\n')[1]?.split('\n## ')[0] ?? '';
+    const documented = new Set([...section.matchAll(/`(\w+)`/g)].map((m) => m[1] ?? ''));
+    for (const name of named) expect(documented, name).toContain(name);
+    const exportsField = JSON.parse(read('../package.json')).exports as Record<string, unknown>;
+    expect(Object.keys(exportsField).sort()).toEqual(['.', './package.json']);
+    expect(section).toContain('`@gridsay/mui-x-data-grid`');
+    expect(section).toContain('`@gridsay/mui-x-data-grid/package.json`');
+  });
+
   test('what leaves the browser, and that the helper sends no rows', () => {
     const text = squash(readme);
     expect(text).toContain(

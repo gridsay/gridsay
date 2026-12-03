@@ -180,6 +180,22 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - Requests use the browser's default credentials mode (cookies only for the same origin). Put a
   cross-origin route's credentials in `headers` or `getToken`.
 
+## Exports
+
+Everything the package exports, and nothing else, is covered by the versioning rule below.
+
+| Export | What it is |
+|---|---|
+| `createPromptResolver(options)` | Returns the grid's `onPrompt`. |
+| `PromptResolver` (type) | The type of what `createPromptResolver` returns: `(prompt, context, conversationId?) => Promise<PromptData>`. |
+| `PromptResolverOptions` (type) | The options in the table above. |
+| `GridsayError` | The class every rejection is an instance of (see Errors). |
+| `CONNECTION_FAILED`, `INVALID_ANSWER`, `NOT_JSON`, `UNAUTHENTICATED_USER` | The sentences (typed as `string`). |
+| `CONNECTION_FAILED_CODE`, `INVALID_ANSWER_CODE`, `NOT_JSON_CODE`, `UNAUTHENTICATED_USER_CODE`, `UNEXPECTED_ERROR_CODE` | The codes. |
+
+Entry points: `@gridsay/mui-x-data-grid` (ESM, with its type declarations) and
+`@gridsay/mui-x-data-grid/package.json` (the package's manifest, for tools that read it).
+
 ## Versioning
 
 `@gridsay/mui-x-data-grid` follows semver from its first major release. It pins `@gridsay/core`
