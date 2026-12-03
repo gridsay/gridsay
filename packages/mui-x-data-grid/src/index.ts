@@ -119,6 +119,11 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
         );
       }
     };
+    /** Logs, then lets go of what was thrown: an error can hold on to a grid that is gone. */
+    const report = () => {
+      flush();
+      failures.length = 0;
+    };
     const grid = api
       ? new Grid(api, (failure) => {
           failures.push(failure);
@@ -128,9 +133,9 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
       : null;
     try {
       const sent = await ask(grid, query, context, conversationId);
-      return { ...sent, applied: sent.applied.finally(flush) };
+      return { ...sent, applied: sent.applied.finally(report) };
     } catch (error) {
-      flush();
+      report();
       // The grid shows a rejection's message as it is: what the page throws must not reach users.
       if (error instanceof GridsayError) throw error;
       throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause: error });
@@ -145,7 +150,9 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
   ): Promise<Sent> {
     const body: PromptRequest = { context, query, options: promptOptions };
     if (conversationId !== undefined) body.conversationId = conversationId;
-    if (grid) {
+    // The helper reads the grid only while it is in the document; otherwise the question goes out
+    // as from the grid's own resolver.
+    if (grid?.connected()) {
       const columns = grid.columns();
       body.grid = readSnapshot(grid, columns, grid.switches());
     }

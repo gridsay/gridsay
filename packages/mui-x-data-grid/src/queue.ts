@@ -32,6 +32,21 @@ type Send = (
 type Line = { queue: Promise<unknown>; pending?: Call | undefined };
 
 /**
+ * The one bound on the line: a question waits at most this long for the one before it on the same
+ * grid, then is sent anyway. The request itself, like MUI's own resolver's, has no time limit.
+ */
+export const QUEUE_WAIT_MS = 60_000;
+
+/** `promise`, or nothing once `ms` have passed; the timer never outlives it. */
+function atMost(promise: Promise<unknown>, ms: number): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const elapsed = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  return Promise.race([promise, elapsed]).finally(() => clearTimeout(timer));
+}
+
+/**
  * One line per grid API instance, shared by every resolver created for that grid (the README's
  * `useMemo` makes a new one when `apiRef` changes), kept weakly: a grid that is gone takes its line.
  */
@@ -60,7 +75,7 @@ export function oneAtATime(
     const previous = { queue: own.queue, call: own.pending };
     const call: Call = { asked: conversationId, to };
     own.pending = call;
-    const result = previous.queue.then(async (): Promise<Sent> => {
+    const result = atMost(previous.queue, QUEUE_WAIT_MS).then(async (): Promise<Sent> => {
       // A prompt typed before the first answer of a new conversation belongs to that conversation,
       // but only where that conversation lives: the same endpoint, credentials and privacy setting.
       const prev = previous.call;

@@ -1,3 +1,6 @@
+/// <reference types="node" />
+
+import { getHeapSnapshot } from 'node:v8';
 import type { PromptData, PromptRequest } from '@gridsay/core';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fakeGrid } from './fake-grid';
@@ -17,6 +20,7 @@ import {
   UNAUTHENTICATED_USER_CODE,
   UNEXPECTED_ERROR_CODE,
 } from './index';
+import { QUEUE_WAIT_MS } from './queue';
 
 const answer = (patch: Partial<PromptData> = {}): PromptData => ({
   conversationId: 'c1',
@@ -894,7 +898,7 @@ describe('the grid changing or failing around an answer', () => {
     fetch.mockRestore();
   });
 
-  test('a question that waited in line for a grid unmounted meanwhile is sent and settles', async () => {
+  test('a question that waited in line for a grid unmounted meanwhile is sent, settles, and reads nothing of it', async () => {
     const fetch = mockFetch();
     const { gate, release } = gated();
     reply = async (index) => {
@@ -918,8 +922,10 @@ describe('the grid changing or failing around an answer', () => {
     await expect(first).resolves.toMatchObject({ conversationId: 'c1' });
     await expect(second).resolves.toMatchObject({ conversationId: 'c1' });
     expect(grid.grid.listenerCount()).toBe(0);
-    expect(reads).toBe(2);
+    // Sent as from the grid's own resolver: the detached grid is not read again.
+    expect(reads).toBe(1);
     expect(sent).toHaveLength(2);
+    expect(bodyOf(1).grid).toBeUndefined();
     fetch.mockRestore();
   });
 
@@ -1037,6 +1043,58 @@ describe('one question at a time per grid, whatever number of resolvers', () => 
     await Promise.all([one, two]);
     expect(sent).toHaveLength(2);
     expect(bodyOf(1).conversationId).toBe('shared');
+    fetch.mockRestore();
+  });
+});
+
+describe('bounds', () => {
+  test('a question waits at most QUEUE_WAIT_MS for a stalled one before it, then is sent', async () => {
+    vi.useFakeTimers();
+    const fetch = mockFetch();
+    reply = (index) =>
+      index === 0 ? new Promise<Response>(() => {}) : json({ ok: true, data: answer() });
+    const grid = fakeGrid();
+    const onPrompt = resolver({ apiRef: { current: grid.api } });
+    void onPrompt('stalls', '[]');
+    const second = onPrompt('then this', '[]');
+    await vi.advanceTimersByTimeAsync(QUEUE_WAIT_MS - 1);
+    expect(sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(second).resolves.toMatchObject({ conversationId: 'c1' });
+    expect(sent).toHaveLength(2);
+    vi.useRealTimers();
+    fetch.mockRestore();
+  });
+
+  test('an error the grid threw is let go once logged, while the resolver lives on', async () => {
+    // Taking a heap snapshot first runs V8's full, precise collection.
+    const collect = async () => {
+      for await (const _ of getHeapSnapshot()) {
+        // Read to the end; only the collection matters.
+      }
+    };
+    const fetch = mockFetch();
+    const original = console.warn;
+    const thrown: WeakRef<object>[] = [];
+    console.warn = (...args: unknown[]) => {
+      for (const arg of args) if (arg instanceof Error) thrown.push(new WeakRef(arg));
+    };
+    const grid = fakeGrid();
+    Object.defineProperty(grid.api.state, 'chartsIntegration', {
+      get() {
+        throw new Error('chart state moved');
+      },
+    });
+    const onPrompt = resolver({ apiRef: { current: grid.api } });
+    await onPrompt('q', '[]');
+    await ticks();
+    console.warn = original;
+    expect(thrown.length).toBeGreaterThan(0);
+    await ticks();
+    await collect();
+    expect(thrown.every((ref) => ref.deref() === undefined)).toBe(true);
+    // The resolver is still in use.
+    expect(typeof onPrompt).toBe('function');
     fetch.mockRestore();
   });
 });

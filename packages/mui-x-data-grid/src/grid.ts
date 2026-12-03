@@ -134,13 +134,14 @@ async function leavePivot(grid: Grid): Promise<boolean> {
   const result = await restored;
   if (result === 'failed' || result === 'detached') return false;
   await tick();
-  return grid.pivotActive() === false;
+  return grid.connected() && grid.pivotActive() === false;
 }
 
 /** Selects the top rows once they are this answer's: never rows of a page still loading. */
 async function selectWhenLoaded(grid: Grid, top: number, dataSource: boolean) {
   if (dataSource) {
     await tick();
+    if (!grid.connected()) return;
     const loading = grid.rowsLoading();
     if (loading === undefined) return;
     if (loading) {
@@ -148,7 +149,7 @@ async function selectWhenLoaded(grid: Grid, top: number, dataSource: boolean) {
       const result = await grid.wait('rowsSet', 15_000);
       if (result !== 'event') return;
       await tick();
-      if (grid.rowsLoading() !== false) return;
+      if (!grid.connected() || grid.rowsLoading() !== false) return;
     }
   }
   if (grid.connected()) grid.selectTop(top);

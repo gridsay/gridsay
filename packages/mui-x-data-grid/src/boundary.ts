@@ -107,8 +107,9 @@ export class Grid {
 
   /**
    * Whether the grid can take the helper's own steps: its root element exists and is in the
-   * document. Cheap and conservative, asked before each step; a grid hidden by `<Activity>` or by
-   * CSS, or moved, keeps a connected root. The helper never decides that a grid is gone.
+   * document. Cheap and conservative, asked before every read and write the helper adds. With
+   * React 19.3.1, hiding the grid under `<Activity>` clears its root ref, so a hidden grid counts
+   * as not connected and gets the stock handling. The helper never decides that a grid is gone.
    */
   connected(): boolean {
     try {

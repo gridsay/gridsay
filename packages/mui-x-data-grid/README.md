@@ -114,12 +114,14 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - **Leaving pivot mode** no longer brings back the grouping and aggregation from before the pivot.
 - **A chart follow-up** keeps the aggregation it asked for.
 - **One prompt at a time.** A prompt sent while another is running waits for it, so a follow-up
-  always builds on the previous answer. A failed prompt does not block the next one. Every resolver
-  created for the same grid shares that line. A prompt asked before the previous answer arrived
-  joins that conversation only if it goes to the same place: the same `url`, `publishableKey`,
-  `privateMode`, `referenceId` and header values, where `headers` or `getToken` given as a function
-  counts by being set, not by identity, so a resolver re-created on every render keeps its
-  conversation; otherwise it starts without an id.
+  always builds on the previous answer. A failed prompt does not block the next one, and a prompt
+  waits at most 60 seconds for the one before it, then is sent anyway: that is the one bound. The
+  request itself has no time limit, as with MUI's own resolver; the helper's wait for a data
+  source's rows ends after 15 seconds. Every resolver created for the same grid shares that line. A
+  prompt asked before the previous answer arrived joins that conversation only if it goes to the
+  same place: the same `url`, `publishableKey`, `privateMode`, `referenceId` and header values,
+  where `headers` or `getToken` given as a function counts by being set, not by identity, so a
+  resolver re-created on every render keeps its conversation; otherwise it starts without an id.
 
 ## When something goes wrong after the answer arrives
 
@@ -135,7 +137,11 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   applied, so its error cannot be shown there; the rows are simply not selected.
 - **The grid is unmounted while a question is out.** If the grid unmounts or is replaced while a
   question is in flight, the answer is handled by MUI exactly as with MUI's own resolver; the
-  helper's own steps are applied only to a grid that is still in the document.
+  helper's own steps are applied only to a grid that is still in the document. With React 19.3.1, a
+  reply that arrives while the grid is hidden under `<Activity>` gets the same handling as from
+  MUI's own resolver, and the helper's own steps (leaving pivot mode, rewriting a sort on a grouped
+  column, the safe top-rows selection, waiting for a data source's rows, repairing a chart's
+  aggregation) are skipped.
 - **Part of the grid fails: an untested grid version, or a callback of yours.** After the
   columns, every call into the grid goes through one guarded path: reading its private API, its
   root props (`disableColumnFilter`, `disableColumnSorting`, `disableRowGrouping`,
