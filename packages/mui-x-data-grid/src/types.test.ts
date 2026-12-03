@@ -69,7 +69,7 @@ const sameAsTheGrid = (api: Api) => {
 const breaking = (api: Api, options: PromptResolverOptions, answer: PromptData) => {
   // @ts-expect-error A filter value reads as `unknown` (MUI: `any`).
   api.state.filter.filterModel.items[0]?.value.trim();
-  // @ts-expect-error `getOptionValue` returns `unknown` (MUI: `any`).
+  // @ts-expect-error `getOptionValue` returns `unknown` (MUI: `any`), as in 0.1.0: not a 1.0.0 change.
   api.getAllColumns()[0]?.getOptionValue?.('Sales').trim();
   // @ts-expect-error An answer's pivot is the whole model or `{}`, as Gridsay's `PromptData` says.
   const pivot: PromptData['pivoting'] = { rows: ['country'] };
@@ -77,9 +77,9 @@ const breaking = (api: Api, options: PromptResolverOptions, answer: PromptData) 
   const first = Array.isArray(option) ? option[0] : undefined;
   // @ts-expect-error An object option is any object (MUI: `any` members): test `'label' in option`.
   const optionLabel: unknown = typeof first === 'object' && first.label;
-  // @ts-expect-error `logicOperator` reads as a string (MUI: its `GridLogicOperator` enum).
+  // @ts-expect-error `logicOperator` reads as a string (MUI: its enum), as in 0.1.0: not a 1.0.0 change.
   const logic: GridLogicOperator | undefined = api.state.filter.filterModel.logicOperator;
-  // @ts-expect-error A row node is `{ type }` only (MUI: the whole tree node).
+  // @ts-expect-error A row node is `{ type }` only (MUI: the whole tree node), as in 0.1.0.
   const depth: number | undefined = api.getRowNode('a')?.depth;
   // @ts-expect-error An option may be an explicit `undefined`: `in` no longer proves it is set.
   if ('publishableKey' in options) options.publishableKey.trim();

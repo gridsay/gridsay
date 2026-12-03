@@ -6,8 +6,6 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
   const listeners = {
     rowsSet: new Set<() => void>(),
     aggregationModelChange: new Set<() => void>(),
-    unmount: new Set<() => void>(),
-    rootMount: new Set<() => void>(),
   };
   const emit = (event: keyof typeof listeners) => {
     for (const listener of [...listeners[event]]) listener();
@@ -20,10 +18,8 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
     selected?: GridRowId[];
     pivotChanges: boolean[];
     emitRowsSet: () => void;
-    /** As the grid does when React unmounts it: detaches its root, then publishes `unmount`. */
+    /** As when React unmounts the grid: its root leaves the document. */
     unmount: () => void;
-    /** React 19's strict mode: `unmount`, then the root attached again and `rootMount`. */
-    strictRemount: () => void;
     /** Listeners the grid holds, for checking that nothing is left behind. */
     listenerCount: () => number;
   } = {
@@ -35,13 +31,6 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
     unmount: () => {
       api.rootElementRef = { current: null };
       root.isConnected = false;
-      emit('unmount');
-    },
-    strictRemount: () => {
-      api.rootElementRef = { current: null };
-      emit('unmount');
-      api.rootElementRef = { current: root };
-      emit('rootMount');
     },
     listenerCount: () => Object.values(listeners).reduce((sum, set) => sum + set.size, 0),
   };

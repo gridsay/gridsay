@@ -71,12 +71,12 @@ export type PivotModel = {
   values: { field: string; aggFunc: string; hidden?: boolean | undefined }[];
 };
 
-/** `event` fired; `timeout`; `detached`: the grid is no longer mounted; `failed`: a call threw. */
+/** `event` fired; `timeout`; `detached`: the grid's root left the document; `failed`: a call threw. */
 export type WaitResult = 'event' | 'timeout' | 'detached' | 'failed';
 /** `subscribed` is known at once: false when the grid would not take the listener. */
 export type Wait = Promise<WaitResult> & { cancel: () => void; subscribed: boolean };
 
-/** How often a wait checks that its grid is still mounted. */
+/** How often a wait checks that its grid's root is still in the document. */
 const DETACH_CHECK_MS = 50;
 
 const fail = (what: string): never => {
@@ -100,78 +100,29 @@ const isBoolean = (value: unknown): value is boolean => typeof value === 'boolea
  * once the grid is no longer the one on `apiRef`.
  */
 export class Grid {
-  /** The grid published `unmount` and no `rootMount` since. */
-  private unmounted = false;
-
   constructor(
     private readonly api: GridApi,
     private readonly failed: (failure: Failure) => void,
   ) {}
 
   /**
-   * Whether the grid is gone, as it says itself: it published `unmount`, no `rootMount` followed,
-   * and its root element is no longer in the document. React's strict mode publishes `unmount`
-   * on a grid it mounts again: React 19 then attaches the root again (`rootMount`), and React 18
-   * never detaches it. A grid whose root cannot be read is taken at its `unmount`.
+   * Whether the grid can take the helper's own steps: its root element exists and is in the
+   * document. Cheap and conservative, asked before each step; a grid hidden by `<Activity>` or by
+   * CSS, or moved, keeps a connected root. The helper never decides that a grid is gone.
    */
-  gone(): boolean {
-    if (!this.unmounted) return false;
+  connected(): boolean {
     try {
       const ref = record(this.api.rootElementRef, 'rootElementRef');
       if (!('current' in ref)) fail('rootElementRef.current');
       const root = ref.current;
-      return !(isRecord(root) && root.isConnected === true);
+      return isRecord(root) && root.isConnected === true;
     } catch (error) {
       this.failed({ member: 'rootElementRef', error });
-      return true;
+      return false;
     }
   }
 
-  /** False once the grid is gone: it is then left alone. */
-  readonly mounted = (): boolean => !this.gone();
-
-  /**
-   * Calls `onGone` once the grid is gone, decided a tick after its `unmount` so a strict-mode
-   * remount, which follows at once, is seen first. The returned function stops watching and
-   * leaves nothing behind: no listener, no timer.
-   */
-  watch(onGone: () => void): () => void {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const offs = [
-      this.use('subscribeEvent', (api) =>
-        api.subscribeEvent('unmount', () => {
-          this.unmounted = true;
-          clearTimeout(timer);
-          timer = setTimeout(() => {
-            timer = undefined;
-            if (this.gone()) onGone();
-          }, 0);
-        }),
-      ),
-      this.use('subscribeEvent', (api) =>
-        api.subscribeEvent('rootMount', () => {
-          this.unmounted = false;
-        }),
-      ),
-    ];
-    return () => {
-      clearTimeout(timer);
-      timer = undefined;
-      for (const off of offs) {
-        if (!off) continue;
-        try {
-          if (typeof off.value !== 'function') fail('the unsubscribe function');
-          off.value();
-        } catch (error) {
-          this.failed({ member: 'unsubscribe', error });
-        }
-      }
-      offs.length = 0;
-    };
-  }
-
   private use<T>(member: Member, call: (api: GridApi) => T): { value: T } | undefined {
-    if (!this.mounted()) return undefined;
     try {
       return { value: call(this.api) };
     } catch (error) {
@@ -390,22 +341,22 @@ export class Grid {
           }
         }
       };
-      if (!this.mounted()) return finish('detached');
+      if (!this.connected()) return finish('detached');
       timer = setTimeout(() => finish('timeout'), timeout);
       watch = setInterval(() => {
-        if (!this.mounted()) finish('detached');
+        if (!this.connected()) finish('detached');
       }, DETACH_CHECK_MS);
       unsubscribe = this.use('subscribeEvent', (api) =>
         api.subscribeEvent(event, () => {
           if (done) return;
-          if (!this.mounted()) return finish('detached');
+          if (!this.connected()) return finish('detached');
           const stop = onEvent();
           if (stop === undefined) finish('failed');
           else if (stop) finish('event');
         }),
       );
       subscribed = unsubscribe !== undefined;
-      if (!unsubscribe) finish(this.mounted() ? 'failed' : 'detached');
+      if (!unsubscribe) finish(this.connected() ? 'failed' : 'detached');
     });
     return Object.assign(settled, { cancel: () => finish('failed'), subscribed });
   }

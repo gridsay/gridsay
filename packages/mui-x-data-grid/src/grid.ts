@@ -59,10 +59,7 @@ export type GridApi = {
   ) => void;
   setAggregationModel: (model: Record<string, string>) => void;
   setPivotActive: (active: boolean | ((prev: boolean) => boolean)) => void;
-  subscribeEvent: (
-    event: 'rowsSet' | 'aggregationModelChange' | 'unmount' | 'rootMount',
-    handler: () => void,
-  ) => () => void;
+  subscribeEvent: (event: 'rowsSet' | 'aggregationModelChange', handler: () => void) => () => void;
   rootElementRef: { readonly current: { readonly isConnected: boolean } | null };
   state: {
     filter: {
@@ -154,7 +151,7 @@ async function selectWhenLoaded(grid: Grid, top: number, dataSource: boolean) {
       if (grid.rowsLoading() !== false) return;
     }
   }
-  grid.selectTop(top);
+  if (grid.connected()) grid.selectTop(top);
 }
 
 const sameAggregation = (a: Record<string, string>, b: Record<string, string>) =>
@@ -175,6 +172,10 @@ const keepAggregation = (grid: Grid, aggregation: PromptData['aggregation']) =>
  * Each step runs only on what the steps before it confirmed; the rest is left to the grid.
  */
 export async function adapt(grid: Grid, data: PromptData) {
+  // A grid whose root is not in the document takes none of the helper's steps: it gets the
+  // answer as it is, exactly as from the grid's own resolver.
+  const asItIs = { response: data, applied: Promise.resolve() };
+  if (!grid.connected()) return asItIs;
   // Read again: the grid may have changed its settings while the question was out.
   const on = grid.switches();
   const pivots = (on ? on.pivoting : true) && 'columns' in data.pivoting;
@@ -183,6 +184,7 @@ export async function adapt(grid: Grid, data: PromptData) {
   if (!pivots) {
     const active = grid.pivotActive();
     layoutKnown = active === false || (active === true && (await leavePivot(grid)));
+    if (!grid.connected()) return asItIs;
   }
   // Without the grid's settings or a known layout, the steps that depend on them are skipped, not
   // guessed. The grid is not asked to select either: it would throw for more rows than its
@@ -198,7 +200,7 @@ export async function adapt(grid: Grid, data: PromptData) {
   const applied = (async () => {
     const kept = charted ? keepAggregation(grid, data.aggregation) : undefined;
     await tick();
-    if (top > 0 && grid.mounted()) await selectWhenLoaded(grid, top, on.dataSource);
+    if (top > 0 && grid.connected()) await selectWhenLoaded(grid, top, on.dataSource);
     await kept;
   })();
   return { response, applied };

@@ -131,13 +131,9 @@ describe('what the README must say', () => {
       'It runs after the panel has shown the answer as applied, so its error cannot be shown there',
     );
     expect(text).toContain(
-      'Its question is then abandoned in silence: the request is aborted, nothing of a late reply is applied, and the promise the grid holds never settles',
+      "If the grid unmounts or is replaced while a question is in flight, the answer is handled by MUI exactly as with MUI's own resolver; the helper's own steps are applied only to a grid that is still in the document.",
     );
-    expect(text).toContain(
-      'An app that keeps `aiAssistantConversations` in its own state keeps that prompt as the grid left it, still processing.',
-    );
-    expect(text).toContain('Steps already taken are not undone');
-    expect(text).not.toMatch(/`unmounted`|UNMOUNTED/);
+    expect(text).not.toMatch(/`unmounted`|UNMOUNTED|abandoned|never settles/);
     expect(text).toContain(
       'An error thrown by the grid or by your own callbacks (such as `onPivotActiveChange`) during these steps is reported in the console and the step is skipped',
     );

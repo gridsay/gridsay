@@ -53,21 +53,6 @@ function mockFetch() {
 const bodyOf = (index = 0): PromptRequest => JSON.parse(String(sent[index]?.init.body));
 const headersOf = (index = 0) => new Headers(sent[index]?.init.headers);
 const ticks = () => new Promise((resolve) => setTimeout(resolve, 10));
-/** Whether a promise settles within a few ticks: an abandoned question's never does. */
-const settles = async (promise: Promise<unknown>) => {
-  let settled = false;
-  void promise.then(
-    () => {
-      settled = true;
-    },
-    () => {
-      settled = true;
-    },
-  );
-  await ticks();
-  await ticks();
-  return settled;
-};
 const resolver = (options: Partial<PromptResolverOptions> = {}) =>
   createPromptResolver({ url: '/api/ai-assistant', ...options });
 
@@ -874,7 +859,7 @@ describe('the grid changing or failing around an answer', () => {
     fetch.mockRestore();
   });
 
-  test("a late answer for an unmounted grid never reaches the replacement's controlled state", async () => {
+  test("a late answer for an unmounted grid settles as from the grid's own resolver, without the helper's steps", async () => {
     const fetch = mockFetch();
     const { gate, release } = gated();
     reply = async (index) => {
@@ -901,13 +886,15 @@ describe('the grid changing or failing around an answer', () => {
     await applied(onPrompt('show everything', '[]'));
     expect(shared.grouping).toEqual([]);
     release();
-    expect(await settles(late)).toBe(false);
-    expect(shared.grouping).toEqual([]);
+    // Settled with the answer as the server sent it: what the grid does with it is the grid's.
+    await late;
+    expect(shared.grouping).toEqual(['country']);
+    expect(first.grid.pivotChanges).toEqual([]);
     expect(first.grid.listenerCount()).toBe(0);
     fetch.mockRestore();
   });
 
-  test('a question that waited in line for a grid unmounted meanwhile never reads it', async () => {
+  test('a question that waited in line for a grid unmounted meanwhile is sent and settles', async () => {
     const fetch = mockFetch();
     const { gate, release } = gated();
     reply = async (index) => {
@@ -928,11 +915,11 @@ describe('the grid changing or failing around an answer', () => {
     await ticks();
     grid.grid.unmount();
     release();
-    expect(await settles(first)).toBe(false);
-    expect(await settles(second)).toBe(false);
+    await expect(first).resolves.toMatchObject({ conversationId: 'c1' });
+    await expect(second).resolves.toMatchObject({ conversationId: 'c1' });
     expect(grid.grid.listenerCount()).toBe(0);
-    expect(reads).toBe(1);
-    expect(sent).toHaveLength(1);
+    expect(reads).toBe(2);
+    expect(sent).toHaveLength(2);
     fetch.mockRestore();
   });
 
@@ -965,7 +952,8 @@ describe('the grid changing or failing around an answer', () => {
     apiRef.current = second.api;
     await onPrompt('two', '[]');
     release();
-    expect(await settles(asked)).toBe(false);
+    await asked;
+    await ticks();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]?.slice(1)).toEqual([firstError]);
     warn.mockRestore();
@@ -973,8 +961,35 @@ describe('the grid changing or failing around an answer', () => {
   });
 });
 
+describe('one question at a time per grid, whatever number of resolvers', () => {
+  test("a second resolver for the same grid waits, and joins the first one's conversation", async () => {
+    const fetch = mockFetch();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    reply = async (index) => {
+      if (index === 0) await gate;
+      return json({ ok: true, data: answer({ conversationId: 'shared' }) });
+    };
+    const grid = fakeGrid();
+    // The README's useMemo makes a new resolver when apiRef changes: both serve the same grid.
+    const first = resolver({ apiRef: { current: grid.api } });
+    const second = resolver({ apiRef: { current: grid.api } });
+    const one = first('sort by price', '[]');
+    const two = second('then by name', '[]');
+    await ticks();
+    expect(sent).toHaveLength(1);
+    release();
+    await Promise.all([one, two]);
+    expect(sent).toHaveLength(2);
+    expect(bodyOf(1).conversationId).toBe('shared');
+    fetch.mockRestore();
+  });
+});
+
 describe('a grid unmounted while a question is out', () => {
-  test('is not touched: no leaving pivot mode, no selection, and its question is abandoned', async () => {
+  test('is not touched: no leaving pivot mode, no selection; its answer comes back as it is', async () => {
     const fetch = mockFetch();
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -992,7 +1007,9 @@ describe('a grid unmounted while a question is out', () => {
     await ticks();
     grid.grid.unmount();
     release();
-    expect(await settles(asked)).toBe(false);
+    // As the grid's own resolver would give it: `select` untouched, for the grid to apply.
+    await expect(asked).resolves.toMatchObject({ select: 2 });
+    await ticks();
     expect(grid.grid.pivotChanges).toEqual([]);
     expect(grid.grid.selected).toBeUndefined();
     fetch.mockRestore();
@@ -1023,8 +1040,9 @@ describe('a grid unmounted while a question is out', () => {
     expect(sent).toHaveLength(2);
     expect(bodyOf(1).conversationId).toBeUndefined();
     release();
-    expect(await settles(first)).toBe(false);
-    // The old reply touches neither grid.
+    await expect(first).resolves.toMatchObject({ conversationId: 'conv-0' });
+    await ticks();
+    // The helper's steps touch neither grid for the old reply.
     expect(old.grid.selected).toBeUndefined();
     expect(replacement.grid.selected).toEqual(['x', 'y']);
     fetch.mockRestore();

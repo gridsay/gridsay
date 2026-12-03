@@ -128,17 +128,9 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   the grid by hand.
 - **The delayed top-rows selection fails.** It runs after the panel has shown the answer as
   applied, so its error cannot be shown there; the rows are simply not selected.
-- **The grid is unmounted while a question is out.** A question belongs to the grid instance that
-  was mounted when it was asked, whichever ref object reaches that instance later. The grid is gone
-  when it says so: MUI publishes `unmount` and its root element leaves the page (React's strict-mode
-  remount publishes `unmount` too, but the grid stays, and is not treated as gone). Its question is
-  then abandoned in silence: the request is aborted, nothing of a late reply is applied, and the
-  promise the grid holds never settles, so nothing of it reaches any panel or your state. An app
-  that keeps `aiAssistantConversations` in its own state keeps that prompt as the grid left it,
-  still processing. A question waiting behind it on the same grid is dropped without being sent.
-  Steps already taken are not undone: what the grid had already reported to your state before it
-  went away, such as leaving pivot mode, stays. Questions are queued per grid instance, so a grid
-  mounted next sends its first question at once, in a new conversation.
+- **The grid is unmounted while a question is out.** If the grid unmounts or is replaced while a
+  question is in flight, the answer is handled by MUI exactly as with MUI's own resolver; the
+  helper's own steps are applied only to a grid that is still in the document.
 - **Part of the grid fails: an untested grid version, or a callback of yours.** After the
   columns, every call into the grid goes through one guarded path: reading its private API, its
   root props (`disableColumnFilter`, `disableColumnSorting`, `disableRowGrouping`,

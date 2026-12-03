@@ -54,13 +54,10 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
   const listeners = {
     rowsSet: new Set<() => void>(),
     aggregationModelChange: new Set<() => void>(),
-    unmount: new Set<() => void>(),
-    rootMount: new Set<() => void>(),
   };
   const root = { isConnected: true };
   const rootElementRef: { current: { isConnected: boolean } | null } = { current: root };
-  /** Called before each use of a member: a test can make the grid go away at that point. */
-  const at: { use?: (member: string, args: unknown[]) => void } = {};
+
   const emit = (event: keyof typeof listeners) => {
     for (const listener of [...listeners[event]]) listener();
   };
@@ -145,7 +142,6 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
       return value;
     }
     return (...args: unknown[]) => {
-      at.use?.(member, args);
       if (failsNow(member)) throw injected;
       const result = (value as (...a: unknown[]) => unknown)(...args);
       // Objects the grid returns are part of the boundary: their members are listed and fail too.
@@ -191,25 +187,7 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
       return target[privateKey];
     },
   }) as GridApi;
-  const lifecycle = {
-    /** As the grid does when React unmounts it: detaches its root, then publishes `unmount`. */
-    unmount: () => {
-      rootElementRef.current = null;
-      root.isConnected = false;
-      emit('unmount');
-    },
-    /** React 18's strict mode: `unmount` from the effect's cleanup; the root stays attached. */
-    strictRemount18: () => emit('unmount'),
-    /** React 19's strict mode: `unmount`, then the root attached again and `rootMount`. */
-    strictRemount: () => {
-      rootElementRef.current = null;
-      emit('unmount');
-      rootElementRef.current = root;
-      emit('rootMount');
-    },
-    listenerCount: () => Object.values(listeners).reduce((sum, set) => sum + set.size, 0),
-  };
-  return { api, injected, touched, unknown, effects, reset, at, ...lifecycle };
+  return { api, injected, touched, unknown, effects, reset };
 }
 
 const ANSWERS: Record<Kind, PromptData> = {
@@ -290,6 +268,7 @@ const DEPENDENTS: Partial<Record<Member, Effect[]>> = {
   'state.filter.filteredRowsLookup': ['select'],
   getSortedRowIds: ['select'],
   getRowNode: ['select'],
+  rootElementRef: [...ALL, 'pivotExit'],
   'getRowNode().type': ['select'],
   setRowSelectionModel: ['select'],
   'state.chartsIntegration.activeChartId': ['keepAggregation'],
@@ -306,8 +285,6 @@ afterEach(() => {
 });
 
 const controls = {} as Record<Kind, Set<string>>;
-/** Members the lifecycle cases touched: `rootElementRef` is read only once a grid unmounts. */
-const lifecycleTouched = new Set<string>();
 
 describe('a grid with nothing wrong', () => {
   test.each([
@@ -406,224 +383,9 @@ describe('each part of the grid is reported once per resolver', () => {
   );
 });
 
-type Point =
-  | 'queued'
-  | 'in flight'
-  | 'on reply'
-  | 'leaving pivot mode'
-  | 'waiting for rows'
-  | "keeping a chart's aggregation"
-  | 'selecting the top rows';
-type Variant =
-  | 'unmount'
-  | 'unmount, replacement mounted'
-  | 'unmount, root unreadable'
-  | 'ref object swapped'
-  | 'strict-mode remount'
-  | 'strict-mode remount (React 18)';
-
-/**
- * Points before the answer goes to the grid: the question must then never settle. The chart's
- * listener is taken as the helper's own steps start, before the answer is handed over.
- */
-const EARLY = new Set<Point>([
-  'queued',
-  'in flight',
-  'on reply',
-  'leaving pivot mode',
-  "keeping a chart's aggregation",
-]);
-/** For the points after it: the step that must not happen once the grid is gone. */
-const STEP: Partial<Record<Point, Effect>> = {
-  'waiting for rows': 'select',
-  "keeping a chart's aggregation": 'keepAggregation',
-  'selecting the top rows': 'select',
-};
-const POINTS: [Kind, Point][] = [
-  ['pivot', 'queued'],
-  ['dataSource', 'queued'],
-  ['pivot', 'in flight'],
-  ['dataSource', 'in flight'],
-  ['pivot', 'on reply'],
-  ['dataSource', 'on reply'],
-  ['pivot', 'leaving pivot mode'],
-  ['dataSource', 'waiting for rows'],
-  ['pivot', "keeping a chart's aggregation"],
-  ['pivot', 'selecting the top rows'],
-  ['dataSource', 'selecting the top rows'],
-];
-const VARIANTS: Variant[] = [
-  'unmount',
-  'unmount, replacement mounted',
-  'unmount, root unreadable',
-  'ref object swapped',
-  'strict-mode remount',
-  'strict-mode remount (React 18)',
-];
-
-/** A reply whose body is read at the point "on reply". */
-class LateResponse extends Response {
-  constructor(
-    body: string,
-    private readonly read: () => void,
-  ) {
-    super(body, { status: 201, headers: { 'content-type': 'application/json' } });
-  }
-  override async text() {
-    this.read();
-    return super.text();
-  }
-}
-
-describe('the grid goes away during a question', () => {
-  const cases = POINTS.flatMap(([kind, point]) =>
-    VARIANTS.map((variant) => [kind, point, variant] as const),
-  );
-
-  test.each(cases)('%s grid, %s, %s', async (kind, point, variant) => {
-    const faults: Fault[] =
-      variant === 'unmount, root unreadable' ? [{ member: 'rootElementRef', mode: 'throws' }] : [];
-    const grid = testGrid(kind, ...faults);
-    const replacement = testGrid(kind);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const apiRef: { current: GridApi | null } = { current: grid.api };
-    let gone = false;
-    const goAway = () => {
-      if (gone) return;
-      gone = true;
-      if (variant === 'ref object swapped') {
-        // The grid stays mounted; only the ref object the resolver holds was cleared.
-        apiRef.current = null;
-        return;
-      }
-      if (variant === 'strict-mode remount') return grid.strictRemount();
-      if (variant === 'strict-mode remount (React 18)') return grid.strictRemount18();
-      grid.unmount();
-      if (variant === 'unmount, replacement mounted') apiRef.current = replacement.api;
-    };
-    grid.at.use = (member, args) => {
-      const trigger =
-        (point === 'leaving pivot mode' && member === 'setPivotActive') ||
-        (point === 'waiting for rows' && member === 'subscribeEvent' && args[0] === 'rowsSet') ||
-        (point === "keeping a chart's aggregation" &&
-          member === 'subscribeEvent' &&
-          args[0] === 'aggregationModelChange') ||
-        (point === 'selecting the top rows' && member === 'getSortedRowIds');
-      if (trigger) goAway();
-    };
-
-    const signals: { query: string; signal: AbortSignal | undefined }[] = [];
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
-      const query = String(JSON.parse(String(init?.body)).query);
-      const signal = init?.signal ?? undefined;
-      signals.push({ query, signal });
-      const old = query !== 'replacement';
-      if (old && signals.length === 1 && (point === 'in flight' || point === 'queued')) goAway();
-      const data = old
-        ? ANSWERS[kind]
-        : { ...ANSWERS[kind], grouping: [], sorting: [], conversationId: 'c-new' };
-      const body = JSON.stringify({ ok: true, data });
-      return new Promise<Response>((resolve, reject) => {
-        // The old grid's reply comes late, after the replacement's answer.
-        const timer = setTimeout(
-          () =>
-            resolve(
-              point === 'on reply' && old
-                ? new LateResponse(body, goAway)
-                : new Response(body, { status: 201 }),
-            ),
-          old ? 200 : 20,
-        );
-        signal?.addEventListener('abort', () => {
-          clearTimeout(timer);
-          reject(new DOMException('The request was aborted.', 'AbortError'));
-        });
-      });
-    });
-
-    // The customer's controlled state, shared by both grids: the grid writes an answer, or the
-    // error it was given, into it through its own callbacks, as MUI does for a settled prompt.
-    const shared = { grouping: [] as string[], conversations: [] as string[] };
-    const ask = (question: string) => {
-      const outcome = { settled: false };
-      void createdResolver(question).then(
-        (answer) => {
-          outcome.settled = true;
-          shared.grouping = answer.grouping.map((g) => g.column);
-          shared.conversations.push(`${question}: applied`);
-        },
-        (error: Error) => {
-          outcome.settled = true;
-          shared.conversations.push(`${question}: ${error.message}`);
-        },
-      );
-      return outcome;
-    };
-    const onPrompt = createPromptResolver({ url: '/r', apiRef });
-    const createdResolver = (question: string) => onPrompt(question, '[]');
-
-    grid.reset();
-    replacement.reset();
-    const subject = ask('one');
-    const queued = point === 'queued' ? ask('two') : undefined;
-    for (let ms = 0; ms < BOUND && !gone; ms += 1) await vi.advanceTimersByTimeAsync(1);
-    expect(gone, 'the point was reached').toBe(true);
-    const fresh = variant === 'unmount, replacement mounted' ? ask('replacement') : undefined;
-    await vi.advanceTimersByTimeAsync(BOUND);
-    for (const name of grid.touched) lifecycleTouched.add(name);
-
-    expect([...grid.unknown]).toEqual([]);
-    if (variant === 'ref object swapped' || variant.startsWith('strict-mode remount')) {
-      // The same grid instance, still mounted: its answers apply as if nothing happened.
-      expect(subject.settled).toBe(true);
-      if (queued) expect(queued.settled).toBe(true);
-      expect(grid.effects.select).toBeGreaterThan(0);
-      expect(warn).not.toHaveBeenCalled();
-      return;
-    }
-    const mine = (question: string) =>
-      shared.conversations.filter((entry) => entry.startsWith(`${question}:`));
-    if (EARLY.has(point)) {
-      // Abandoned in silence: never settled, so nothing of it reaches any grid or any state.
-      expect(subject.settled).toBe(false);
-      expect(mine('one')).toEqual([]);
-      if (point === 'in flight') expect(signals[0]?.signal?.aborted).toBe(true);
-    } else {
-      // Its answer was given while the grid was there.
-      expect(mine('one')).toEqual(['one: applied']);
-    }
-    // The helper's steps after the grid left do not run.
-    const step = STEP[point];
-    if (step === 'select') expect(grid.effects.select).toBe(0);
-    if (step === 'keepAggregation') expect(grid.effects.keepAggregation).toBe(0);
-    if (queued) {
-      expect(queued.settled).toBe(false);
-      expect(mine('two')).toEqual([]);
-      expect(signals.map((s) => s.query)).not.toContain('two');
-    }
-    if (fresh) {
-      expect(fresh.settled).toBe(true);
-      expect(shared.conversations.at(-1)).toBe('replacement: applied');
-      expect(shared.grouping).toEqual([]);
-      expect(replacement.effects.select).toBeGreaterThan(0);
-    }
-    if (variant === 'unmount, root unreadable') {
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn.mock.calls[0]).toContain(grid.injected);
-    } else {
-      expect(warn).not.toHaveBeenCalled();
-    }
-    // Nothing is retained: no listener on the old grid, no timer anywhere.
-    expect(grid.listenerCount()).toBe(0);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-});
-
 describe('coverage', () => {
   test('the generated grids touch every listed member', () => {
-    expect(new Set([...controls.pivot, ...controls.dataSource, ...lifecycleTouched])).toEqual(
-      new Set(MEMBERS),
-    );
+    expect(new Set([...controls.pivot, ...controls.dataSource])).toEqual(new Set(MEMBERS));
   });
 });
 
