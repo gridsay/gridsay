@@ -17,6 +17,7 @@ const FUNCTIONS: string[] = ['avg', 'sum', 'min', 'max', 'size'];
 const isFunction = (fn: string): fn is AggregationFunction => FUNCTIONS.includes(fn);
 // When pivoting, the grid names its value columns after cell values joined by this separator.
 const PIVOT_SEPARATOR = '>->';
+/** A column the grid generated, or one named after cell values: never written into the description. */
 const isGenerated = (field: string) =>
   (field.startsWith('__') && field.endsWith('__')) || field.includes(PIVOT_SEPARATOR);
 
@@ -141,8 +142,10 @@ export function boundedContext(context: string): string {
       const { valueOptions, ...rest } = column;
       if (!Array.isArray(valueOptions)) return rest;
       const options = valueOptions.slice(0, OPTIONS).flatMap((option: unknown) => {
-        if (isRecord(option)) return [{ value: option.value, label: option.label }];
-        return ['string', 'number', 'boolean'].includes(typeof option) ? [option] : [];
+        const plain = (value: unknown) => ['string', 'number', 'boolean'].includes(typeof value);
+        if (!isRecord(option)) return plain(option) ? [option] : [];
+        const { value, label } = option;
+        return plain(value) && (label === undefined || plain(label)) ? [{ value, label }] : [];
       });
       return { ...rest, valueOptions: options };
     }),
@@ -173,6 +176,7 @@ function readFilters(
   operators: Map<string, Operator[]>,
 ): ColumnFilter[] {
   return items.flatMap((item) => {
+    if (isGenerated(item.field)) return [];
     const valueless =
       operators.get(item.field)?.find((o) => o.value === item.operator)?.requiresFilterValue ===
       false;
@@ -208,7 +212,7 @@ function readState(grid: Grid, operators: Map<string, Operator[]>): State | unde
   if (filters.length > 0) state.filters = filters;
   if (filters.length > 1 && filter.or) state.filterOperator = 'or';
 
-  const grouping = active ? [] : rowGrouping;
+  const grouping = active ? [] : rowGrouping.filter((field) => !isGenerated(field));
   const sorts = sortModel.flatMap((item) => {
     const column =
       item.field === SINGLE_GROUPING_FIELD
@@ -224,7 +228,7 @@ function readState(grid: Grid, operators: Map<string, Operator[]>): State | unde
   }
   if (grouping.length > 0) state.grouping = grouping.map((column) => ({ column }));
   const functions = Object.entries(aggregation).flatMap(([field, fn]) =>
-    isFunction(fn) ? [[field, fn] as const] : [],
+    isFunction(fn) && !isGenerated(field) ? [[field, fn] as const] : [],
   );
   if (functions.length > 0) state.aggregation = Object.fromEntries(functions);
   return state;
@@ -233,11 +237,11 @@ function readState(grid: Grid, operators: Map<string, Operator[]>): State | unde
 function readPivot(model: PivotModel) {
   return {
     columns: model.columns
-      .filter((c) => !c.hidden)
+      .filter((c) => !c.hidden && !isGenerated(c.field))
       .map((c) => ({ column: c.field, direction: c.sort ?? ('asc' as const) })),
-    rows: model.rows.filter((r) => !r.hidden).map((r) => r.field),
+    rows: model.rows.filter((r) => !r.hidden && !isGenerated(r.field)).map((r) => r.field),
     values: model.values.flatMap((v) =>
-      !v.hidden && isFunction(v.aggFunc) ? [{ [v.field]: v.aggFunc }] : [],
+      !v.hidden && !isGenerated(v.field) && isFunction(v.aggFunc) ? [{ [v.field]: v.aggFunc }] : [],
     ),
   };
 }

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { Grid } from './boundary';
 import { column, fakeGrid } from './fake-grid';
 import type { GridApi } from './grid';
-import { readSnapshot } from './snapshot';
+import { boundedContext, readSnapshot } from './snapshot';
 import { gridSnapshotSchema } from './snapshot-schema';
 
 const snapshotOf = (api: GridApi) => {
@@ -195,5 +195,57 @@ test('a filter value holding objects or null is left out, not sent as text', () 
   expect(JSON.stringify(snapshot)).not.toMatch(/object Object|null/);
   expect(snapshot.state?.filters).toEqual([
     { column: 'name', operator: 'isAnyOf', value: ['a', '2'] },
+  ]);
+});
+
+test('a pivot column named after cell values is left out of filters too', () => {
+  const { api, grid } = fakeGrid();
+  grid.columns = [column('amount'), column('ROWID0>->amount')];
+  api.state.pivoting.active = true;
+  api.state.pivoting.model = {
+    columns: [{ field: 'id' }],
+    rows: [],
+    values: [{ field: 'amount', aggFunc: 'sum' }],
+  } as never;
+  api.state.filter.filterModel = {
+    items: [{ field: 'ROWID0>->amount', operator: '>', value: 5 }],
+  } as never;
+  expect(JSON.stringify(snapshotOf(api))).not.toContain('ROWID0');
+});
+
+test('no column name with the pivot separator is written anywhere in the description', () => {
+  const { api, grid } = fakeGrid();
+  grid.columns = [column('name'), column('a>->b', { filterable: false })];
+  api.state.filter.filterModel = {
+    items: [{ field: 'a>->b', operator: 'is', value: 'x' }],
+  } as never;
+  api.state.sorting.sortModel = [{ field: 'a>->b', sort: 'asc' }] as never;
+  api.state.rowGrouping.model = ['a>->b'];
+  api.state.aggregation.model = { 'a>->b': 'sum' };
+  expect(JSON.stringify(snapshotOf(api))).not.toContain('>->');
+  api.state.pivoting.active = true;
+  api.state.pivoting.model = {
+    columns: [{ field: 'a>->b' }],
+    rows: [{ field: 'a>->b' }],
+    values: [{ field: 'a>->b', aggFunc: 'sum' }],
+  } as never;
+  expect(JSON.stringify(snapshotOf(api))).not.toContain('>->');
+});
+
+test("an option in MUI's context leaves only when its value is text, a number or a boolean", () => {
+  const context = JSON.stringify([
+    {
+      field: 'region',
+      valueOptions: [
+        { value: { code: 'C0', hidden: 'H0' }, label: 'Object value' },
+        { value: 'v1', label: 'Kept', extra: 'x' },
+        { value: true, label: 'Yes' },
+      ],
+    },
+  ]);
+  const [region] = JSON.parse(boundedContext(context)) as { valueOptions: unknown[] }[];
+  expect(region?.valueOptions).toEqual([
+    { value: 'v1', label: 'Kept' },
+    { value: true, label: 'Yes' },
   ]);
 });

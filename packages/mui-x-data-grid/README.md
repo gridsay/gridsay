@@ -20,7 +20,7 @@ With every question, the resolver posts to your `url`:
 
 - the question and the conversation id;
 - the column context the grid builds: each column's field, description, type and filter
-  operators, and the columns the grid derives for pivoting. Pivoting on a column turns that column's values into column names (pivot on an id column, and the ids become column names), and the grid puts these names in its context even with data sampling off; the helper's own description leaves them out. Of any option list in this context, the helper sends only the first 500 options, and of each only its value and label. Example values go only if you turn on
+  operators, and the columns the grid derives for pivoting. Pivoting on a column turns that column's values into column names (pivot on an id column, and the ids become column names), and the grid puts these names in its context even with data sampling off; the helper's own description leaves them out. Of any option list in this context, the helper sends only the first 500 options, and of each only its value and label, when its value is text, a number or a boolean; an option with any other value is left out and still counts toward the 500. Example values go only if you turn on
   the grid's `allowAiAssistantDataSampling` (the grid then picks values from random rows) or write
   `examples` on a column;
 - with `apiRef`, the grid as it is now: the features you switched off (filtering, sorting,
@@ -214,6 +214,8 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - The per-grid ordering holds when each grid has its own resolver and passes `apiRef`. Without
   `apiRef`, one resolver shared by two grids makes each wait for the other, and two resolvers on
   one grid do not wait for each other.
+- A column whose field contains `>->` is treated as a pivot column and left out of the helper's
+  description: its limits, and its filters, sorting, grouping, aggregation and pivot entries.
 - With no `additionalContext`, the request's `options` is `{}`, where MUI's own resolver sends
   `additionalContext: ''`.
 - Requests use the browser's default credentials mode (cookies only for the same origin). Put a

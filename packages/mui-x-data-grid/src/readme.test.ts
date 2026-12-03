@@ -155,7 +155,10 @@ describe('what the README must say', () => {
     );
     expect(text).toContain('The helper sends no rows, row ids or selection of its own.');
     expect(text).toContain(
-      "Pivoting on a column turns that column's values into column names (pivot on an id column, and the ids become column names), and the grid puts these names in its context even with data sampling off; the helper's own description leaves them out. Of any option list in this context, the helper sends only the first 500 options, and of each only its value and label.",
+      "A column whose field contains `>->` is treated as a pivot column and left out of the helper's description",
+    );
+    expect(text).toContain(
+      "Pivoting on a column turns that column's values into column names (pivot on an id column, and the ids become column names), and the grid puts these names in its context even with data sampling off; the helper's own description leaves them out. Of any option list in this context, the helper sends only the first 500 options, and of each only its value and label, when its value is text, a number or a boolean; an option with any other value is left out and still counts toward the 500.",
     );
   });
 
