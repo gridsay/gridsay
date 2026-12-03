@@ -1,5 +1,12 @@
 # @gridsay/ag-grid
 
+## 1.0.1
+
+### Patch Changes
+
+- Updated dependencies [9a14e67]
+  - @gridsay/core@0.1.1
+
 ## 1.0.0
 
 ### Major Changes

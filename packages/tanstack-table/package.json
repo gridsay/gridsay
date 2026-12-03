@@ -1,6 +1,6 @@
 {
   "name": "@gridsay/tanstack-table",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Gridsay assistant for TanStack Table v9: ask a table in plain words. Not affiliated with TanStack.",
   "keywords": [
     "gridsay",

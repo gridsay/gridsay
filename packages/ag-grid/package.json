@@ -1,6 +1,6 @@
 {
   "name": "@gridsay/ag-grid",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Gridsay adapter for AG Grid's AI Toolkit. Not affiliated with AG Grid Ltd.",
   "keywords": [
     "gridsay",
