@@ -69,7 +69,7 @@ from the browser, pass that URL with a `publishableKey` and `getToken`; see
 | Option | Meaning |
 |---|---|
 | `url` | Required. Where the prompt is posted: your own route, or the Gridsay gateway. |
-| `apiRef` | The grid's `apiRef`. With it, the helper describes the grid to the server and adapts answers to it. Without it, you still get answer checking and readable errors. |
+| `apiRef` | The grid's `apiRef`. With it, the helper describes the grid to the server and adapts answers to it. Without it, you still get answer checking and readable errors, but the helper cannot see the grid: an answer that leaves pivot mode can be overwritten (see [Versioning](#versioning)). With controlled state, such as `filterModel`, update it from the grid's change callbacks, or the panel reports answers the grid does not show. |
 | `headers` | An object, or a function returning one (it may be async), added to each request. |
 | `publishableKey` | A publishable key, sent as `x-api-key`. For calling the gateway from the browser. |
 | `getToken` | Returns your end user's token, called for every request and sent as `Authorization: Bearer …`. If it throws or returns nothing (`null`, `undefined` or `''`, at once or from a promise), the prompt fails with "Sign in to use the assistant." (`unauthenticated_user`) and nothing is sent. |
@@ -93,7 +93,6 @@ The helper's own failures, each code exported as `<NAME>_CODE` beside its senten
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. |
-| `unmounted` | `UNMOUNTED`: "The grid was closed before this answer arrived." | The grid the question was asked on was unmounted, or replaced on `apiRef`, before its answer arrived, or while the question waited behind another. Nothing of the answer reaches any grid, panel or state of yours. |
 
 An error from the gateway keeps the gateway's own code, `status`, `retryAfter` and `detail`.
 
@@ -129,11 +128,17 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   the grid by hand.
 - **The delayed top-rows selection fails.** It runs after the panel has shown the answer as
   applied, so its error cannot be shown there; the rows are simply not selected.
-- **The grid is unmounted while a question is out.** Once `apiRef` no longer points at the grid
-  the question was asked on, the helper does nothing more to that grid: it does not leave pivot
-  mode, select rows or keep waiting for it. Questions are queued per grid: a grid mounted on the
-  same `apiRef` sends its first question at once, in a new conversation, without waiting for the
-  old grid's reply, and that reply, when it arrives, touches neither grid.
+- **The grid is unmounted while a question is out.** A question belongs to the grid instance that
+  was mounted when it was asked, whichever ref object reaches that instance later. The grid is gone
+  when it says so: MUI publishes `unmount` and its root element leaves the page (React's strict-mode
+  remount publishes `unmount` too, but the grid stays, and is not treated as gone). Its question is
+  then abandoned in silence: the request is aborted, nothing of a late reply is applied, and the
+  promise the grid holds never settles, so nothing of it reaches any panel or your state. An app
+  that keeps `aiAssistantConversations` in its own state keeps that prompt as the grid left it,
+  still processing. A question waiting behind it on the same grid is dropped without being sent.
+  Steps already taken are not undone: what the grid had already reported to your state before it
+  went away, such as leaving pivot mode, stays. Questions are queued per grid instance, so a grid
+  mounted next sends its first question at once, in a new conversation.
 - **Part of the grid fails: an untested grid version, or a callback of yours.** After the
   columns, every call into the grid goes through one guarded path: reading its private API, its
   root props (`disableColumnFilter`, `disableColumnSorting`, `disableRowGrouping`,
@@ -205,10 +210,12 @@ mode can be overwritten when the grid restores what it showed before the pivot. 
 state your callbacks do not update, the grid keeps your state while the panel reports the answer
 applied. An error thrown by the grid or by your own callbacks during the helper's own steps (reading
 the grid, leaving pivot mode, selecting the top rows, keeping a chart's aggregation) is reported in
-the console and that step is skipped; while the grid applies the answer itself, an error from your
-callbacks (such as `onSortModelChange`) is the grid's: it stops the answer there, the panel shows
-its text, and the helper does not see it. On other grid versions the behaviour is best effort and
-failures are reported the same way; a change that makes nothing fail is not noticed.
+the console and that step is skipped, with one exception: a throwing `getOptionValue` or
+`getOptionLabel` refuses the question with `unexpected_error` and no console warning. While the grid
+applies the answer itself, an error from your callbacks (such as `onSortModelChange`) is the grid's:
+it stops the answer there, the panel shows its text, and the helper does not see it. On other grid
+versions the behaviour is best effort and failures are reported the same way; a change that makes
+nothing fail is not noticed.
 
 Its own types (`PromptResolver`, what `apiRef` accepts) are declared in this package and do not
 change with the grid; they accept what 9.18.0's types do, with `strict` and with
