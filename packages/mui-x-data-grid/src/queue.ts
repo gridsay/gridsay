@@ -15,7 +15,8 @@ export type PromptResolver = (
 /** An answer ready for the grid; `applied` settles once the helper's own changes are done. */
 export type Sent = { response: PromptData; applied: Promise<void> };
 
-type Call = { asked?: string | undefined; received?: string | undefined };
+/** A question in line: the id the grid gave, the id the answer brought, and where it went. */
+type Call = { asked?: string | undefined; received?: string | undefined; to: string };
 
 /** The answer for the grid, adapted when there is a grid to adapt it to. */
 export async function finish(grid: Grid | null, data: PromptData): Promise<Sent> {
@@ -37,7 +38,12 @@ type Line = { queue: Promise<unknown>; pending?: Call | undefined };
 const lines = new WeakMap<GridApi, Line>();
 
 /** One prompt at a time per grid, so a follow-up is sent after the previous answer is on it. */
-export function oneAtATime(send: Send, grid: () => GridApi | null): PromptResolver {
+export function oneAtATime(
+  send: Send,
+  grid: () => GridApi | null,
+  /** Where questions go: the endpoint, credentials and privacy setting, as one comparable value. */
+  to: string,
+): PromptResolver {
   const unbound: Line = { queue: Promise.resolve() };
   const lineOf = (api: GridApi | null) => {
     if (!api) return unbound;
@@ -52,13 +58,16 @@ export function oneAtATime(send: Send, grid: () => GridApi | null): PromptResolv
     const api = grid();
     const own = lineOf(api);
     const previous = { queue: own.queue, call: own.pending };
-    const call: Call = { asked: conversationId };
+    const call: Call = { asked: conversationId, to };
     own.pending = call;
     const result = previous.queue.then(async (): Promise<Sent> => {
-      // A prompt typed before the first answer of a new conversation belongs to that conversation.
+      // A prompt typed before the first answer of a new conversation belongs to that conversation,
+      // but only where that conversation lives: the same endpoint, credentials and privacy setting.
       const prev = previous.call;
       const id =
-        prev && prev.asked === conversationId ? (prev.received ?? conversationId) : conversationId;
+        prev && prev.to === to && prev.asked === conversationId
+          ? (prev.received ?? conversationId)
+          : conversationId;
       const sent = await send(query, context, id, api);
       call.received = sent.response.conversationId;
       return sent;

@@ -962,6 +962,59 @@ describe('the grid changing or failing around an answer', () => {
 });
 
 describe('one question at a time per grid, whatever number of resolvers', () => {
+  /** Two resolvers on one grid; the second asks while the first's answer is out. */
+  async function overlapping(
+    first: Partial<PromptResolverOptions>,
+    second: Partial<PromptResolverOptions>,
+  ) {
+    const fetch = mockFetch();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    reply = async (index) => {
+      if (index === 0) await gate;
+      return json({ ok: true, data: answer({ conversationId: 'from-first' }) });
+    };
+    const grid = fakeGrid();
+    const one = resolver({ apiRef: { current: grid.api }, ...first })('one', '[]');
+    const two = resolver({ apiRef: { current: grid.api }, ...second })('two', '[]');
+    await ticks();
+    release();
+    await Promise.all([one, two]);
+    const id = bodyOf(1).conversationId;
+    fetch.mockRestore();
+    return id;
+  }
+
+  test('a resolver re-created with the same configuration keeps the conversation', async () => {
+    // New function instances, as a component re-created on every render gives.
+    const config = () => ({
+      url: '/api/ai-assistant',
+      publishableKey: 'pk_one',
+      privateMode: true,
+      headers: () => ({ 'x-tenant': 't1' }),
+      getToken: () => 'token',
+    });
+    expect(await overlapping(config(), config())).toBe('from-first');
+  });
+
+  test.each([
+    ['another URL', { url: '/api/other' }],
+    ['another publishable key', { publishableKey: 'pk_two' }],
+    ['another privacy setting', { privateMode: false }],
+    ['another reference id', { referenceId: 'someone-else' }],
+    ['other header values', { headers: { 'x-tenant': 't2' } }],
+  ])('%s never receives the conversation id', async (_, change) => {
+    const base = {
+      publishableKey: 'pk_one',
+      privateMode: true,
+      referenceId: 'me',
+      headers: { 'X-Tenant': 't1' },
+    };
+    expect(await overlapping(base, { ...base, ...change })).toBeUndefined();
+  });
+
   test("a second resolver for the same grid waits, and joins the first one's conversation", async () => {
     const fetch = mockFetch();
     let release = () => {};

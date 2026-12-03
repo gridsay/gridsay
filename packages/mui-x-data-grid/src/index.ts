@@ -47,6 +47,32 @@ export type PromptResolverOptions = {
   referenceId?: string | undefined;
 };
 
+/**
+ * Where a resolver's questions go, as one value two resolvers can compare: the URL, the publishable
+ * key, the privacy setting, the reference id and the header values. A function (`headers` or
+ * `getToken` given as one) counts by being set, not by identity: a resolver re-created on every
+ * render gets a new function each time and must keep its conversation.
+ */
+function destinationOf(options: PromptResolverOptions): string {
+  const { url, publishableKey, privateMode, referenceId, headers, getToken } = options;
+  const headerValues =
+    typeof headers === 'function'
+      ? 'function'
+      : headers
+        ? Object.entries(headers)
+            .map(([name, value]) => [name.toLowerCase(), value])
+            .sort(([a = ''], [b = '']) => (a < b ? -1 : a > b ? 1 : 0))
+        : null;
+  return JSON.stringify([
+    url,
+    publishableKey ?? null,
+    privateMode ?? false,
+    referenceId ?? null,
+    headerValues,
+    getToken ? 'function' : null,
+  ]);
+}
+
 /** These options admit an explicit `undefined`; core's, as published, do not: such entries go. */
 function requestOptionsOf(options: PromptResolverOptions): RequestOptions {
   const result: RequestOptions = {};
@@ -138,5 +164,5 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     return finish(grid, data);
   }
 
-  return oneAtATime(send, () => apiRef?.current ?? null);
+  return oneAtATime(send, () => apiRef?.current ?? null, destinationOf(options));
 }

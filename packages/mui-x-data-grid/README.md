@@ -114,7 +114,12 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - **Leaving pivot mode** no longer brings back the grouping and aggregation from before the pivot.
 - **A chart follow-up** keeps the aggregation it asked for.
 - **One prompt at a time.** A prompt sent while another is running waits for it, so a follow-up
-  always builds on the previous answer. A failed prompt does not block the next one.
+  always builds on the previous answer. A failed prompt does not block the next one. Every resolver
+  created for the same grid shares that line. A prompt asked before the previous answer arrived
+  joins that conversation only if it goes to the same place: the same `url`, `publishableKey`,
+  `privateMode`, `referenceId` and header values, where `headers` or `getToken` given as a function
+  counts by being set, not by identity, so a resolver re-created on every render keeps its
+  conversation; otherwise it starts without an id.
 
 ## When something goes wrong after the answer arrives
 
