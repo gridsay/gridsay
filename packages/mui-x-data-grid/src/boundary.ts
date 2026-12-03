@@ -99,44 +99,88 @@ const isBoolean = (value: unknown): value is boolean => typeof value === 'boolea
  * another shape, is handed to `failed` with what was thrown, and gives nothing. Nothing is called
  * once the grid is no longer the one on `apiRef`.
  */
-export class Grid {
-  constructor(
-    private readonly api: GridApi,
-    private readonly failed: (failure: Failure) => void,
-  ) {}
+/** Thrown inside the helper when the grid is found detached: the question goes out undescribed. */
+export class Detached extends Error {}
 
-  /**
-   * Whether the grid can take the helper's own steps: its root element exists and is in the
-   * document. Cheap and conservative, asked before every read and write the helper adds. With
-   * React 19.3.1, hiding the grid under `<Activity>` clears its root ref, so a hidden grid counts
-   * as not connected and gets the stock handling. The helper never decides that a grid is gone.
-   */
-  connected(): boolean {
-    try {
-      const ref = record(this.api.rootElementRef, 'rootElementRef');
-      if (!('current' in ref)) fail('rootElementRef.current');
-      const root = ref.current;
-      return isRecord(root) && root.isConnected === true;
-    } catch (error) {
-      this.failed({ member: 'rootElementRef', error });
-      return false;
-    }
+/** For the generated test: how deep inside the one gate to the grid the helper is now. */
+export const gate = { depth: 0 };
+
+export class Grid {
+  /** Set once any access found the grid detached: a description read so far is then dropped. */
+  detached = false;
+  private readonly ref: WeakRef<GridApi>;
+
+  constructor(
+    api: GridApi | WeakRef<GridApi>,
+    private readonly failed: (failure: Failure) => void,
+  ) {
+    // Held weakly: a question waiting on its request never keeps an unmounted grid alive.
+    this.ref = api instanceof WeakRef ? api : new WeakRef(api);
   }
 
-  private use<T>(member: Member, call: (api: GridApi) => T): { value: T } | undefined {
+  /**
+   * The grid, when it can take the helper's reads and writes: its root element exists and is in
+   * the document. Checked immediately before every access, which all go through `use` and
+   * `column`. With React 19.3.1, hiding the grid under `<Activity>` clears its root ref, so a
+   * hidden grid counts as not connected and gets the stock handling. The helper never decides
+   * that a grid is gone.
+   */
+  private live(): GridApi | undefined {
+    const api = this.ref.deref();
+    if (!api) return undefined;
     try {
-      return { value: call(this.api) };
+      const ref = record(api.rootElementRef, 'rootElementRef');
+      if (!('current' in ref)) fail('rootElementRef.current');
+      const root = ref.current;
+      if (isRecord(root) && root.isConnected === true) return api;
+    } catch (error) {
+      this.failed({ member: 'rootElementRef', error });
+    }
+    this.detached = true;
+    return undefined;
+  }
+
+  connected(): boolean {
+    return this.live() !== undefined;
+  }
+
+  /** The one gate to the grid: checks that it is connected, then calls; never throws. */
+  private use<T>(member: Member, call: (api: GridApi) => T): { value: T } | undefined {
+    const api = this.live();
+    if (!api) return undefined;
+    gate.depth += 1;
+    try {
+      return { value: call(api) };
     } catch (error) {
       this.failed({ member, error });
       return undefined;
+    } finally {
+      gate.depth -= 1;
     }
   }
 
-  /** The columns. The one read that may throw: without them there is nothing to describe. */
+  /**
+   * A call into the app's own column functions (`valueOptions`, `getOptionValue`,
+   * `getOptionLabel`), through the same gate. A detached grid throws `Detached`; a function that
+   * throws on a connected grid refuses the question, as documented.
+   */
+  column<T>(call: () => T): T {
+    if (!this.live()) throw new Detached();
+    gate.depth += 1;
+    try {
+      return call();
+    } catch (error) {
+      if (!this.live()) throw new Detached();
+      throw error;
+    } finally {
+      gate.depth -= 1;
+    }
+  }
+
+  /** The columns. The one read that may refuse a question: without them there is nothing to describe. */
   columns(): Column[] {
-    const columns = this.api.getAllColumns();
-    if (!Array.isArray(columns)) fail('getAllColumns()');
-    return columns;
+    const columns = this.column(() => this.ref.deref()?.getAllColumns());
+    return Array.isArray(columns) ? columns : fail('getAllColumns()');
   }
 
   /**

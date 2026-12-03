@@ -8,7 +8,7 @@ import type {
 } from '@gridsay/core';
 import { isRecord } from '@gridsay/core/internal';
 import type { ValueOptions } from '@mui/x-data-grid-premium';
-import type { Grid, PivotModel, Switches } from './boundary';
+import { Detached, type Grid, type PivotModel, type Switches } from './boundary';
 import { type Column, SINGLE_GROUPING_FIELD } from './grid';
 
 type Option = NonNullable<GridColumnLimits['options']>[number];
@@ -18,26 +18,27 @@ const FUNCTIONS: string[] = ['avg', 'sum', 'min', 'max', 'size'];
 const isFunction = (fn: string): fn is AggregationFunction => FUNCTIONS.includes(fn);
 const isGenerated = (field: string) => field.startsWith('__') && field.endsWith('__');
 
-function readOptions(column: Column): Option[] {
+function readOptions(grid: Grid, column: Column): Option[] {
   if (!column.valueOptions) return [];
   let raw: ValueOptions[];
   try {
+    const options = column.valueOptions;
     raw =
-      typeof column.valueOptions === 'function'
-        ? column.valueOptions({ field: column.field })
-        : column.valueOptions;
-  } catch {
+      typeof options === 'function' ? grid.column(() => options({ field: column.field })) : options;
+  } catch (error) {
+    if (error instanceof Detached) throw error;
     return [];
   }
   return raw
     .flatMap((option): Option[] => {
-      const value: unknown = column.getOptionValue
-        ? column.getOptionValue(option)
+      const { getOptionValue, getOptionLabel } = column;
+      const value: unknown = getOptionValue
+        ? grid.column(() => getOptionValue(option))
         : isRecord(option)
           ? option.value
           : option;
-      const label: unknown = column.getOptionLabel
-        ? column.getOptionLabel(option)
+      const label: unknown = getOptionLabel
+        ? grid.column(() => getOptionLabel(option))
         : isRecord(option)
           ? option.label
           : option;
@@ -51,14 +52,14 @@ function readOptions(column: Column): Option[] {
     .slice(0, 500);
 }
 
-function readLimits(column: Column): GridColumnLimits {
+function readLimits(grid: Grid, column: Column): GridColumnLimits {
   const limits: GridColumnLimits = {};
   for (const flag of ['filterable', 'sortable', 'groupable', 'pivotable', 'aggregable'] as const) {
     if (column[flag] === false) limits[flag] = false;
   }
   const functions = column.availableAggregationFunctions?.filter((fn) => fn.length <= 64);
   if (functions) limits.aggregationFunctions = functions.slice(0, 32);
-  const options = readOptions(column);
+  const options = readOptions(grid, column);
   if (options.length > 0) limits.options = options;
   return limits;
 }
@@ -189,7 +190,7 @@ export function readSnapshot(
   );
   const columns: NonNullable<GridSnapshot['columns']> = {};
   for (const column of all) {
-    const limits = readLimits(column);
+    const limits = readLimits(grid, column);
     if (Object.keys(limits).length > 0) columns[column.field] = limits;
   }
   const state = readState(grid, new Map(all.map((c) => [c.field, c])));

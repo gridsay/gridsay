@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import type { PromptData } from '@gridsay/core';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { MEMBERS, type Member } from './boundary';
+import { gate, MEMBERS, type Member } from './boundary';
 import type { GridApi } from './grid';
 import { createPromptResolver, GridsayError, UNEXPECTED_ERROR_CODE } from './index';
 
@@ -40,7 +40,18 @@ const FUNCTIONS = new Set<Member>([
  * A grid behind a proxy: each listed member can be missing, throw on every use, or throw from its
  * second use on. Every member the helper touches is recorded, and any that is not listed.
  */
+/** Accesses that are not the helper's reads or writes: the connected check itself, and clean-up. */
+const UNGATED = new Set(['rootElementRef', 'unsubscribe']);
+
 function testGrid(kind: Kind, ...faults: Fault[]) {
+  /** Every access to the grid, whether it went through the gate, and a detach at the Nth. */
+  const access = {
+    count: 0,
+    detachAt: Number.POSITIVE_INFINITY,
+    detachedAt: -1,
+    outside: [] as string[],
+    after: [] as string[],
+  };
   // The set-up below resets once before question 1.
   let question = -1;
   const active = (member: string) =>
@@ -57,6 +68,19 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
   };
   const root = { isConnected: true };
   const rootElementRef: { current: { isConnected: boolean } | null } = { current: root };
+  const detach = () => {
+    rootElementRef.current = null;
+    root.isConnected = false;
+    access.detachedAt = access.count;
+  };
+  /** One access by the helper: it must be inside the gate, and none may follow a detach. */
+  const note = (member: string) => {
+    if (UNGATED.has(member)) return;
+    if (gate.depth === 0) access.outside.push(member);
+    if (access.detachedAt >= 0) access.after.push(member);
+    access.count += 1;
+    if (access.count === access.detachAt) detach();
+  };
 
   const emit = (event: keyof typeof listeners) => {
     for (const listener of [...listeners[event]]) listener();
@@ -90,7 +114,24 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
     ...(kind === 'dataSource' ? { dataSource: {} } : {}),
   };
   const base: Record<string, unknown> = {
-    getAllColumns: () => [{ field: 'country' }, { field: 'amount' }],
+    getAllColumns: () => [
+      { field: 'country' },
+      { field: 'amount' },
+      {
+        field: 'status',
+        type: 'singleSelect',
+        valueOptions: ['open', 'closed'],
+        // The app's own column functions: accesses too, through the same gate.
+        getOptionValue: (option: unknown) => {
+          note('column.getOptionValue');
+          return option;
+        },
+        getOptionLabel: (option: unknown) => {
+          note('column.getOptionLabel');
+          return String(option);
+        },
+      },
+    ],
     getSortedRowIds: () => ['a', 'b', 'c'],
     getRowNode: () => ({ type: 'leaf' }),
     setRowSelectionModel: () => {
@@ -136,12 +177,14 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
 
   const leaf = (member: Member, value: unknown) => {
     touched.add(member);
+    if (!FUNCTIONS.has(member)) note(member);
     if (missing(member)) return undefined;
     if (!FUNCTIONS.has(member)) {
       if (failsNow(member)) throw injected;
       return value;
     }
     return (...args: unknown[]) => {
+      note(member);
       if (failsNow(member)) throw injected;
       const result = (value as (...a: unknown[]) => unknown)(...args);
       // Objects the grid returns are part of the boundary: their members are listed and fail too.
@@ -183,11 +226,12 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
     get(object, key, receiver) {
       if (key !== privateKey) return Reflect.get(object, key, receiver);
       touched.add('privateApi');
+      note('privateApi');
       if (failsNow('privateApi')) throw injected;
       return target[privateKey];
     },
   }) as GridApi;
-  return { api, injected, touched, unknown, effects, reset };
+  return { api, injected, touched, unknown, effects, reset, access, detach };
 }
 
 const ANSWERS: Record<Kind, PromptData> = {
@@ -379,6 +423,90 @@ describe('each part of the grid is reported once per resolver', () => {
         `@gridsay/mui-x-data-grid: ${member} could not be read or changed; skipped.`,
         grid.injected,
       ]);
+    },
+  );
+});
+
+/** One question on a counting grid, which detaches at access `detachAt`. */
+async function once(kind: Kind, detachAt: number, headersDetach = false) {
+  const grid = testGrid(kind);
+  grid.access.detachAt = detachAt;
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  let body: { grid?: unknown } | undefined;
+  let sentAfter = -1;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+    body = JSON.parse(String(init?.body));
+    sentAfter = grid.access.count;
+    return Response.json({ ok: true, data: ANSWERS[kind] }, { status: 201 });
+  });
+  const onPrompt = createPromptResolver({
+    url: '/r',
+    apiRef: { current: grid.api },
+    // A `headers` function the grid detaches during, before it resolves.
+    ...(headersDetach
+      ? {
+          headers: async () => {
+            grid.detach();
+            return {};
+          },
+        }
+      : {}),
+  });
+  grid.reset();
+  let outcome: Outcome | undefined;
+  void onPrompt('q', '[]').then(
+    (answer) => {
+      outcome = { answer };
+    },
+    (error: unknown) => {
+      outcome = { error };
+    },
+  );
+  await vi.advanceTimersByTimeAsync(BOUND);
+  return { access: grid.access, outcome, body, sentAfter };
+}
+
+/** More than any question touches, so every access gets its turn; checked below. */
+const MOST_ACCESSES = 120;
+
+describe('every access goes through the one gate, and none follows a detach', () => {
+  test.each(['pivot', 'dataSource'] as const)(
+    '%s grid: every access is inside the gate',
+    async (kind) => {
+      const { access, outcome } = await once(kind, Number.POSITIVE_INFINITY);
+      expect(access.outside).toEqual([]);
+      expect(access.count).toBeGreaterThan(10);
+      expect(access.count).toBeLessThan(MOST_ACCESSES);
+      expect(outcome?.answer).toBeDefined();
+    },
+  );
+
+  const turns = (['pivot', 'dataSource'] as const).flatMap((kind) =>
+    Array.from({ length: MOST_ACCESSES }, (_, i) => [kind, i + 1] as const),
+  );
+  test.each(turns)('%s grid, detached at access %i', async (kind, turn) => {
+    const control = await once(kind, Number.POSITIVE_INFINITY);
+    vi.restoreAllMocks();
+    if (turn > control.access.count) return;
+    const { access, outcome, body, sentAfter } = await once(kind, turn);
+    expect(access.outside).toEqual([]);
+    // Nothing of the grid is read or written once it is detached.
+    expect(access.after).toEqual([]);
+    // The question goes out and settles as from the grid's own resolver.
+    expect(outcome?.error).toBeUndefined();
+    expect(outcome?.answer).toBeDefined();
+    if (access.detachedAt >= 0 && access.detachedAt <= sentAfter) {
+      expect(body?.grid).toBeUndefined();
+    }
+  });
+
+  test.each(['pivot', 'dataSource'] as const)(
+    '%s grid, detached while `headers()` is pending: no description, nothing touched after',
+    async (kind) => {
+      const { access, outcome, body } = await once(kind, Number.POSITIVE_INFINITY, true);
+      expect(body?.grid).toBeUndefined();
+      expect(access.after).toEqual([]);
+      expect(outcome?.answer).toBeDefined();
     },
   );
 });

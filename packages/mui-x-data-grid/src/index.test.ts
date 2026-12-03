@@ -62,7 +62,17 @@ const resolver = (options: Partial<PromptResolverOptions> = {}) =>
 
 afterEach(() => {
   reply = () => json({ ok: true, data: answer() });
+  // Each test starts from the same place, whatever the one before it did or failed at.
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
+
+/** V8's full, precise collection, which a heap snapshot runs first. */
+const collect = async () => {
+  for await (const _ of getHeapSnapshot()) {
+    // Read to the end; only the collection matters.
+  }
+};
 
 describe('request', () => {
   test('sends the stock body, and no grid without apiRef', async () => {
@@ -272,7 +282,7 @@ describe('response', () => {
 });
 
 describe('one prompt at a time', () => {
-  test('sends the second prompt after the first answer, in the same conversation', async () => {
+  test('sends the second prompt after the first answer, with the id the grid gave it', async () => {
     const fetch = mockFetch();
     let release = () => {};
     reply = (index) =>
@@ -289,7 +299,9 @@ describe('one prompt at a time', () => {
     release();
     await Promise.all([first, second]);
     expect(sent).toHaveLength(2);
-    expect(bodyOf(1).conversationId).toBe('new');
+    // Asked before the first answer, with no id from the grid: it starts its own conversation,
+    // exactly as with MUI's own resolver.
+    expect(bodyOf(1).conversationId).toBeUndefined();
     fetch.mockRestore();
   });
 
@@ -968,83 +980,52 @@ describe('the grid changing or failing around an answer', () => {
 });
 
 describe('one question at a time per grid, whatever number of resolvers', () => {
-  /** Two resolvers on one grid; the second asks while the first's answer is out. */
-  async function overlapping(
-    first: Partial<PromptResolverOptions>,
-    second: Partial<PromptResolverOptions>,
-  ) {
-    const fetch = mockFetch();
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    reply = async (index) => {
-      if (index === 0) await gate;
-      return json({ ok: true, data: answer({ conversationId: 'from-first' }) });
-    };
-    const grid = fakeGrid();
-    const one = resolver({ apiRef: { current: grid.api }, ...first })('one', '[]');
-    const two = resolver({ apiRef: { current: grid.api }, ...second })('two', '[]');
-    await ticks();
-    release();
-    await Promise.all([one, two]);
-    const id = bodyOf(1).conversationId;
-    fetch.mockRestore();
-    return id;
-  }
-
-  test('a resolver re-created with the same configuration keeps the conversation', async () => {
-    // New function instances, as a component re-created on every render gives.
-    const config = () => ({
-      url: '/api/ai-assistant',
-      publishableKey: 'pk_one',
-      privateMode: true,
-      headers: () => ({ 'x-tenant': 't1' }),
-      getToken: () => 'token',
-    });
-    expect(await overlapping(config(), config())).toBe('from-first');
-  });
-
-  test.each([
+  const configurations: [string, Partial<PromptResolverOptions>][] = [
+    ['the same configuration', {}],
     ['another URL', { url: '/api/other' }],
+    ['another token', { getToken: () => 'someone-else' }],
+    ['another tenant header', { headers: { 'x-tenant': 't2' } }],
     ['another publishable key', { publishableKey: 'pk_two' }],
-    ['another privacy setting', { privateMode: false }],
-    ['another reference id', { referenceId: 'someone-else' }],
-    ['other header values', { headers: { 'x-tenant': 't2' } }],
-  ])('%s never receives the conversation id', async (_, change) => {
-    const base = {
-      publishableKey: 'pk_one',
-      privateMode: true,
-      referenceId: 'me',
-      headers: { 'X-Tenant': 't1' },
-    };
-    expect(await overlapping(base, { ...base, ...change })).toBeUndefined();
-  });
+  ];
+  const asked: [string, string | undefined, string | undefined][] = [
+    ['no id', undefined, undefined],
+    ['the first with an id', 'from-grid', undefined],
+    ['both with ids', 'from-grid', 'also-from-grid'],
+  ];
 
-  test("a second resolver for the same grid waits, and joins the first one's conversation", async () => {
-    const fetch = mockFetch();
-    let release = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    reply = async (index) => {
-      if (index === 0) await gate;
-      return json({ ok: true, data: answer({ conversationId: 'shared' }) });
-    };
-    const grid = fakeGrid();
-    // The README's useMemo makes a new resolver when apiRef changes: both serve the same grid.
-    const first = resolver({ apiRef: { current: grid.api } });
-    const second = resolver({ apiRef: { current: grid.api } });
-    const one = first('sort by price', '[]');
-    const two = second('then by name', '[]');
-    await ticks();
-    expect(sent).toHaveLength(1);
-    release();
-    await Promise.all([one, two]);
-    expect(sent).toHaveLength(2);
-    expect(bodyOf(1).conversationId).toBe('shared');
-    fetch.mockRestore();
-  });
+  test.each(
+    configurations.flatMap(([name, change]) =>
+      asked.map(([given, one, two]) => [name, given, change, one, two] as const),
+    ),
+  )(
+    'two resolvers for one grid, %s, %s: every request carries exactly the id the grid gave',
+    async (_, __, change, one, two) => {
+      const fetch = mockFetch();
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      reply = async (index) => {
+        if (index === 0) await gate;
+        return json({ ok: true, data: answer({ conversationId: `issued-${index}` }) });
+      };
+      const grid = fakeGrid();
+      const base = { headers: { 'x-tenant': 't1' }, getToken: () => 'me' };
+      const first = resolver({ apiRef: { current: grid.api }, ...base })('one', '[]', one);
+      const second = resolver({ apiRef: { current: grid.api }, ...base, ...change })(
+        'two',
+        '[]',
+        two,
+      );
+      await ticks();
+      // One question at a time per grid, whatever number of resolvers.
+      expect(sent).toHaveLength(1);
+      release();
+      await Promise.all([first, second]);
+      expect(sent.map((_, index) => bodyOf(index).conversationId)).toEqual([one, two]);
+      fetch.mockRestore();
+    },
+  );
 });
 
 describe('bounds', () => {
@@ -1057,7 +1038,8 @@ describe('bounds', () => {
     const onPrompt = resolver({ apiRef: { current: grid.api } });
     void onPrompt('stalls', '[]');
     const second = onPrompt('then this', '[]');
-    await vi.advanceTimersByTimeAsync(QUEUE_WAIT_MS - 1);
+    expect(QUEUE_WAIT_MS).toBe(60_000);
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(sent).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     await expect(second).resolves.toMatchObject({ conversationId: 'c1' });
@@ -1066,13 +1048,48 @@ describe('bounds', () => {
     fetch.mockRestore();
   });
 
+  test('no timer outlives the questions it bounds', async () => {
+    vi.useFakeTimers();
+    const fetch = mockFetch();
+    const grid = fakeGrid();
+    const onPrompt = resolver({ apiRef: { current: grid.api } });
+    const both = Promise.all([onPrompt('one', '[]'), onPrompt('two', '[]')]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await both;
+    expect(vi.getTimerCount()).toBe(0);
+    fetch.mockRestore();
+  });
+
+  test('a grid unmounted while a question waits behind a stalled one is not kept alive', async () => {
+    const fetch = mockFetch();
+    let fail: (error: Error) => void = () => {};
+    reply = (index) =>
+      index === 0
+        ? new Promise<Response>((_, reject) => {
+            fail = reject;
+          })
+        : json({ ok: true, data: answer() });
+    let grid: ReturnType<typeof fakeGrid> | null = fakeGrid();
+    const alive = new WeakRef(grid.api);
+    const apiRef: { current: GridApi | null } = { current: grid.api };
+    const onPrompt = resolver({ apiRef });
+    const first = onPrompt('stalls', '[]').catch(() => undefined);
+    const second = onPrompt('waits behind it', '[]');
+    await ticks();
+    // Unmounted: MUI clears the ref, and nothing of the app holds the grid any more.
+    grid.grid.unmount();
+    apiRef.current = null;
+    grid = null;
+    await ticks();
+    await collect();
+    expect(alive.deref()).toBeUndefined();
+    // Let both settle, so nothing of this test runs on after it.
+    fail(new TypeError('Failed to fetch'));
+    await Promise.all([first, second]);
+    fetch.mockRestore();
+  });
+
   test('an error the grid threw is let go once logged, while the resolver lives on', async () => {
-    // Taking a heap snapshot first runs V8's full, precise collection.
-    const collect = async () => {
-      for await (const _ of getHeapSnapshot()) {
-        // Read to the end; only the collection matters.
-      }
-    };
     const fetch = mockFetch();
     const original = console.warn;
     const thrown: WeakRef<object>[] = [];

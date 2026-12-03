@@ -113,19 +113,17 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   grid generates (single or multiple grouping-column mode); other sorts are kept.
 - **Leaving pivot mode** no longer brings back the grouping and aggregation from before the pivot.
 - **A chart follow-up** keeps the aggregation it asked for.
-- **One prompt at a time.** A prompt sent while another is running waits for it, so a follow-up
-  always builds on the previous answer. A failed prompt does not block the next one, and a prompt
-  waits at most 60 seconds for the one before it, then is sent anyway: that is the one bound. The
-  request itself has no time limit, as with MUI's own resolver; the helper's wait for a data
-  source's rows ends after 15 seconds. Every resolver created for the same grid shares that line. A
-  prompt asked before the previous answer arrived joins that conversation only if it goes to the
-  same place: the same `url`, `publishableKey`, `privateMode`, `referenceId` and header values,
-  where `headers` or `getToken` given as a function counts by being set, not by identity, so a
-  resolver re-created on every render keeps its conversation; otherwise it starts without an id.
-  When an app keeps `aiAssistantConversations` in its own state and a second resolver asks while an
-  answer is being read, the grid writes that state from stale props: with MUI's own resolver and
-  with this helper alike, the overlapping prompt is lost from the conversation; the difference is
-  that with this helper the first prompt ends as successful instead of staying at "Processing…".
+- **One prompt at a time.** A prompt sent while another is running on the same grid waits for it,
+  for a bounded time, then is sent anyway; every resolver created for the same grid shares that
+  line. If an earlier answer arrives after a later one, it is applied last, as with MUI's own
+  resolver. A failed prompt does not block the next one. The request itself has no time limit, as
+  with MUI's own resolver; the helper's wait for a data source's rows ends after 15 seconds. Each
+  request carries exactly the conversation id the grid gave the prompt, as with MUI's own resolver:
+  a prompt typed before the first answer of a new conversation starts its own conversation. When an
+  app keeps `aiAssistantConversations` in its own state and a second resolver asks while an answer
+  is being read, the grid writes that state from stale props: with MUI's own resolver and with this
+  helper alike, the overlapping prompt is lost from the conversation; the difference is that with
+  this helper the first prompt ends as successful instead of staying at "Processing…".
 
 ## When something goes wrong after the answer arrives
 
@@ -145,7 +143,10 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   reply that arrives while the grid is hidden under `<Activity>` gets the same handling as from
   MUI's own resolver, and the helper's own steps (leaving pivot mode, rewriting a sort on a grouped
   column, the safe top-rows selection, waiting for a data source's rows, repairing a chart's
-  aggregation) are skipped.
+  aggregation) are skipped. The helper describes the grid after your `headers` and `getToken` have
+  resolved, checking that it is in the document before each read and once more after the last, with
+  nothing awaited between that check and the request; a grid that leaves the document after that
+  moment, while the request is out, is described as it was then.
 - **Part of the grid fails: an untested grid version, or a callback of yours.** After the
   columns, every call into the grid goes through one guarded path: reading its private API, its
   root props (`disableColumnFilter`, `disableColumnSorting`, `disableRowGrouping`,

@@ -92,6 +92,20 @@ describe('the usage sample, run against a mocked server', () => {
 });
 
 describe('what the README must say', () => {
+  test('the conversation id, the line and headers(): what is true, and no number', () => {
+    const text = squash(readme);
+    expect(text).toContain(
+      "Each request carries exactly the conversation id the grid gave the prompt, as with MUI's own resolver",
+    );
+    expect(text).toContain('If an earlier answer arrives after a later one, it is applied last');
+    expect(text).toContain(
+      'The helper describes the grid after your `headers` and `getToken` have resolved',
+    );
+    expect(text).not.toMatch(
+      /60 seconds|always builds on the previous answer|joins that conversation/,
+    );
+  });
+
   test('the Exports section names every export and entry point, and only those', () => {
     const source = read('./index.ts');
     const named = new Set<string>();

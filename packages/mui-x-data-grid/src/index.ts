@@ -8,7 +8,7 @@ import {
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
-import { type Failure, Grid, type Member } from './boundary';
+import { Detached, type Failure, Grid, type Member } from './boundary';
 import { type GridApi, gridWarning } from './grid';
 import { finish, oneAtATime, type PromptResolver, type Sent } from './queue';
 import { readSnapshot } from './snapshot';
@@ -47,32 +47,6 @@ export type PromptResolverOptions = {
   referenceId?: string | undefined;
 };
 
-/**
- * Where a resolver's questions go, as one value two resolvers can compare: the URL, the publishable
- * key, the privacy setting, the reference id and the header values. A function (`headers` or
- * `getToken` given as one) counts by being set, not by identity: a resolver re-created on every
- * render gets a new function each time and must keep its conversation.
- */
-function destinationOf(options: PromptResolverOptions): string {
-  const { url, publishableKey, privateMode, referenceId, headers, getToken } = options;
-  const headerValues =
-    typeof headers === 'function'
-      ? 'function'
-      : headers
-        ? Object.entries(headers)
-            .map(([name, value]) => [name.toLowerCase(), value])
-            .sort(([a = ''], [b = '']) => (a < b ? -1 : a > b ? 1 : 0))
-        : null;
-  return JSON.stringify([
-    url,
-    publishableKey ?? null,
-    privateMode ?? false,
-    referenceId ?? null,
-    headerValues,
-    getToken ? 'function' : null,
-  ]);
-}
-
 /** These options admit an explicit `undefined`; core's, as published, do not: such entries go. */
 function requestOptionsOf(options: PromptResolverOptions): RequestOptions {
   const result: RequestOptions = {};
@@ -99,7 +73,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     query: string,
     context: string,
     conversationId: string | undefined,
-    api: GridApi | null,
+    api: WeakRef<GridApi> | null,
   ): Promise<Sent> {
     const failures: Failure[] = [];
     const flush = () => {
@@ -148,19 +122,24 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     context: string,
     conversationId: string | undefined,
   ): Promise<Sent> {
+    // Your `headers` and `getToken` first: the grid is described after them, with nothing awaited
+    // between the description and the request.
+    const headers = await requestHeaders(requestOptions);
     const body: PromptRequest = { context, query, options: promptOptions };
     if (conversationId !== undefined) body.conversationId = conversationId;
-    // The helper reads the grid only while it is in the document; otherwise the question goes out
-    // as from the grid's own resolver.
+    // Only while the grid is in the document; found detached at any access, the description is
+    // dropped and the question goes out as from the grid's own resolver.
     if (grid?.connected()) {
-      const columns = grid.columns();
-      body.grid = readSnapshot(grid, columns, grid.switches());
+      try {
+        const columns = grid.columns();
+        const described = readSnapshot(grid, columns, grid.switches());
+        // Checked once more after the last read: a grid that left during it is not described.
+        if (!grid.detached && grid.connected()) body.grid = described;
+      } catch (error) {
+        if (!(error instanceof Detached)) throw error;
+      }
     }
-    const init = {
-      method: 'POST',
-      headers: await requestHeaders(requestOptions),
-      body: JSON.stringify(body),
-    };
+    const init = { method: 'POST', headers, body: JSON.stringify(body) };
     let response: Response;
     try {
       response = await fetch(url, init);
@@ -171,5 +150,5 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     return finish(grid, data);
   }
 
-  return oneAtATime(send, () => apiRef?.current ?? null, destinationOf(options));
+  return oneAtATime(send, () => apiRef?.current ?? null);
 }
