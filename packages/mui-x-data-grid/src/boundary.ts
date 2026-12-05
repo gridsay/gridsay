@@ -64,8 +64,6 @@ export type Switches = {
   selection: boolean;
   multipleGroupingColumns: boolean;
   dataSource: boolean;
-  /** The column panel is on. False also when that cannot be read. */
-  columnSelector: boolean;
 };
 
 type RowId = string | number;
@@ -98,6 +96,12 @@ const optional = <T>(value: unknown, check: (v: unknown) => v is T, what: string
 const isDirection = (value: unknown): value is 'asc' | 'desc' =>
   value === 'asc' || value === 'desc';
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+/** An object made as `{}` makes it: not a Map, a Date, an array or any other class. */
+const plain = (value: unknown, what: string) => {
+  const object = record(value, what);
+  const prototype: unknown = Object.getPrototypeOf(object);
+  return prototype === Object.prototype || prototype === null ? object : fail(what);
+};
 
 /**
  * The one boundary between the helper and the grid, for one question on one grid. Every call
@@ -209,6 +213,25 @@ export class Grid {
     }
   }
 
+  /**
+   * Reads from the app's column definitions that only showing and hiding columns needs: what is
+   * thrown there is reported, and gives nothing, so the rest of the description stays.
+   */
+  optional<T>(read: () => T): { value: T } | undefined {
+    if (!this.live()) return undefined;
+    gate.depth += 1;
+    try {
+      return { value: read() };
+    } catch (error) {
+      if (!(error instanceof Undescribed) && this.live()) {
+        this.failed({ member: 'column functions', error });
+      }
+      return undefined;
+    } finally {
+      gate.depth -= 1;
+    }
+  }
+
   /** Anything else thrown while describing the grid: reported, and the grid is not described. */
   undescribed(error: unknown): void {
     if (!(error instanceof Undescribed)) this.failed({ member: 'the description', error });
@@ -219,13 +242,7 @@ export class Grid {
    * the grid keeps on `apiRef.current`. When any cannot be read, nothing is guessed.
    */
   switches(): Switches | undefined {
-    const props = this.use('privateApi', (api) => {
-      const symbol = Object.getOwnPropertySymbols(api).find(
-        (s) => s.description === 'mui.api_private',
-      );
-      const privateApi: unknown = symbol ? Reflect.get(api, symbol) : undefined;
-      return record(record(privateApi, 'the private API').rootProps, 'the private API');
-    })?.value;
+    const props = this.rootProps();
     if (!props) return undefined;
     const values: Record<string, unknown> = {};
     let complete = true;
@@ -245,12 +262,6 @@ export class Grid {
     // Optional: absent means no data source.
     const dataSource = this.use('rootProps.dataSource', () => props.dataSource != null);
     if (!complete || !dataSource) return undefined;
-    // Read on its own: unreadable, it only keeps questions from showing and hiding columns.
-    const selector = this.use('rootProps.disableColumnSelector', () => {
-      const key = 'disableColumnSelector';
-      const value = key in props ? props[key] : fail(key);
-      return value === undefined || isBoolean(value) ? value !== true : fail(key);
-    });
     return {
       filtering: values.disableColumnFilter !== true,
       sorting: values.disableColumnSorting !== true,
@@ -260,8 +271,29 @@ export class Grid {
       selection: values.rowSelection === true,
       multipleGroupingColumns: values.rowGroupingColumnMode === 'multiple',
       dataSource: dataSource.value,
-      columnSelector: selector?.value === true,
     };
+  }
+
+  private rootProps(): Record<string, unknown> | undefined {
+    return this.use('privateApi', (api) => {
+      const symbol = Object.getOwnPropertySymbols(api).find(
+        (s) => s.description === 'mui.api_private',
+      );
+      const privateApi: unknown = symbol ? Reflect.get(api, symbol) : undefined;
+      return record(record(privateApi, 'the private API').rootProps, 'the private API');
+    })?.value;
+  }
+
+  /** The column panel is on. False also when that cannot be read. */
+  columnSelector(): boolean {
+    const props = this.rootProps();
+    if (!props) return false;
+    const on = this.use('rootProps.disableColumnSelector', () => {
+      const key = 'disableColumnSelector';
+      const value = key in props ? props[key] : fail(key);
+      return value === undefined || isBoolean(value) ? value !== true : fail(key);
+    });
+    return on?.value === true;
   }
 
   filterModel(): { items: FilterItem[]; or: boolean } | undefined {
@@ -337,7 +369,8 @@ export class Grid {
   /** A copy of the column visibility model: field to boolean, where only `false` hides. */
   visibilityModel(): Record<string, boolean> | undefined {
     return this.use('state.columns.columnVisibilityModel', (api) => {
-      const model = record(api.state.columns?.columnVisibilityModel, 'columnVisibilityModel');
+      const columns = record(api.state.columns, 'state.columns');
+      const model = plain(columns.columnVisibilityModel, 'columnVisibilityModel');
       return Object.fromEntries(
         Object.entries(model).map(([field, visible]) => [
           field,

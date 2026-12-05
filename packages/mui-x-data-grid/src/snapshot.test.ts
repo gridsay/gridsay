@@ -5,18 +5,25 @@ import type { GridApi } from './grid';
 import { boundedContext, readSnapshot } from './snapshot';
 import { gridSnapshotSchema } from './snapshot-schema';
 
-const snapshotOf = (api: GridApi) => {
+/** `context`: what the request posts, given only when showing and hiding columns is switched on. */
+const snapshotOf = (api: GridApi, context?: string) => {
   const grid = new Grid(api, (failure) => {
     throw failure.error;
   });
-  return readSnapshot(grid, grid.columns(), grid.switches()).snapshot;
+  return readSnapshot(grid, grid.columns(), grid.switches(), context).snapshot;
 };
+const contextOf = (...fields: string[]) => JSON.stringify(fields.map((field) => ({ field })));
 
-test('an unrestricted grid with charts sends only its empty state, and that answers may hide columns', () => {
+test('an unrestricted grid with charts sends only its empty state', () => {
   const { api, grid } = fakeGrid();
   api.state.chartsIntegration.activeChartId = 'main';
   grid.columns = [column('name'), column('salary', { type: 'number' })];
-  expect(snapshotOf(api)).toEqual({ accepts: ['hiddenColumns'], state: {} });
+  expect(snapshotOf(api)).toEqual({ state: {} });
+  // Switched on, it also says that answers may show and hide columns.
+  expect(snapshotOf(api, contextOf('name', 'salary'))).toEqual({
+    accepts: ['hiddenColumns'],
+    state: {},
+  });
 });
 
 test('locked columns and the described columns hidden now, in column order', () => {
@@ -33,7 +40,7 @@ test('locked columns and the described columns hidden now, in column order', () 
   api.state.columns = {
     columnVisibilityModel: { id: false, __check__: false, gone: false, name: true, salary: false },
   };
-  const snapshot = snapshotOf(api);
+  const snapshot = snapshotOf(api, contextOf('__check__', 'name', 'salary', 'id', 'email'));
   expect(snapshot).toEqual({
     accepts: ['hiddenColumns'],
     columns: { id: { sortable: false, hideable: false }, email: { hideable: false } },

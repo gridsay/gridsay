@@ -92,18 +92,21 @@ export type GridApi = {
     };
     chartsIntegration: { activeChartId: string };
     rows: { loading?: boolean };
-    columns?: { columnVisibilityModel: Record<string, boolean> };
+    /** Read for its `columnVisibilityModel`: any value fits, as any did in 1.0.0. */
+    columns?: unknown;
   };
 };
 
 /** What a question that let the answer show and hide columns told the server. */
 export type Visibility = {
-  /** The columns in the description. */
+  /** The columns the question let the answer name. */
   described: Set<string>;
   /** Those of them without `hideable: false`. */
   hideable: Set<string>;
   /** Those of them hidden when the question was asked, in column order. */
   hidden: Set<string>;
+  /** The columns a question may show or hide now, read again; undefined when they cannot be. */
+  changeable: () => Set<string> | undefined;
 };
 
 /** Generated grouping columns, as exported by the grid (`GRID_ROW_GROUPING_SINGLE_GROUPING_FIELD`). */
@@ -190,9 +193,9 @@ const keepAggregation = (grid: Grid, aggregation: PromptData['aggregation']) =>
 
 /**
  * Applies what the answer changed against what the question sent, to a copy of the model as it is
- * now, so a column shown or hidden by hand meanwhile stays so. Only described columns without
- * `hideable: false` change. One write; when the grid does not take it, one try to put the model
- * back. Gives the error to reject with, if any.
+ * now, so a column shown or hidden by hand meanwhile stays so. Only columns that could change
+ * when the question was asked, and still can, change. One write; when the grid does not take it,
+ * one try to put the model back. Gives the error to reject with, if any.
  */
 function showAndHide(grid: Grid, sent: Visibility, hidden: Set<string>): GridsayError | undefined {
   const refused = (cause?: unknown) =>
@@ -202,16 +205,19 @@ function showAndHide(grid: Grid, sent: Visibility, hidden: Set<string>): Gridsay
   const model = grid.visibilityModel();
   if (!model) return refused();
   const next = { ...model };
-  let changed = false;
+  const changing: string[] = [];
   for (const field of sent.hideable) {
     const hide = hidden.has(field);
     // Left alone when the answer did not change it, or when it is already as the answer says.
     if (hide === sent.hidden.has(field) || hide === (next[field] === false)) continue;
     if (hide) next[field] = false;
     else delete next[field];
-    changed = true;
+    changing.push(field);
   }
-  if (!changed) return undefined;
+  if (changing.length === 0) return undefined;
+  // A column removed or locked while the question was out is not changed, and then nothing is.
+  const now = sent.changeable();
+  if (!now || changing.some((field) => !now.has(field))) return refused();
   const failed = grid.setVisibility(next);
   if (!failed) return undefined;
   grid.setVisibility(model);

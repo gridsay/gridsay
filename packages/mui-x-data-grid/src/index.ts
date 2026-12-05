@@ -46,6 +46,11 @@ export type PromptResolverOptions = {
   privateMode?: boolean | undefined;
   /** Your id for the end user. */
   referenceId?: string | undefined;
+  /**
+   * Abilities that are off unless switched on. `columnVisibility: true` lets questions show and
+   * hide columns, on a grid that can take it (see the README).
+   */
+  features?: { columnVisibility?: boolean | undefined } | undefined;
 };
 
 /**
@@ -159,7 +164,9 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     if (grid?.connected()) {
       try {
         const columns = grid.columns();
-        const described = readSnapshot(grid, columns, grid.switches());
+        // The context the request posts, only when showing and hiding columns is switched on.
+        const offer = options.features?.columnVisibility === true ? body.context : undefined;
+        const described = readSnapshot(grid, columns, grid.switches(), offer);
         // Checked once more after the last read: a grid that left during it is not described.
         if (!grid.detached && grid.connected()) {
           body.grid = described.snapshot;

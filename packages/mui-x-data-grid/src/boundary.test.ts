@@ -6,6 +6,10 @@ import { gate, MEMBERS, type Member } from './boundary';
 import type { GridApi } from './grid';
 import { createPromptResolver } from './index';
 
+/** Showing and hiding columns switched on, with the context MUI would post for these columns. */
+const ON = { columnVisibility: true };
+const CONTEXT = JSON.stringify([{ field: 'country' }, { field: 'amount' }, { field: 'status' }]);
+
 /** Longer than any wait the helper starts (15 s for a data source's rows). */
 const BOUND = 20_000;
 
@@ -293,13 +297,13 @@ async function run(kind: Kind, faults: Fault[] = [], count = 2) {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
     Response.json({ ok: true, data: ANSWERS[kind] }, { status: 201 }),
   );
-  const onPrompt = createPromptResolver({ url: '/r', apiRef: { current: grid.api } });
+  const onPrompt = createPromptResolver({ url: '/r', apiRef: { current: grid.api }, features: ON });
   const outcomes: (Outcome | undefined)[] = [];
   for (let index = 0; index < count; index += 1) {
     const question = `question ${index + 1}`;
     grid.reset();
     let outcome: Outcome | undefined;
-    void onPrompt(question, '[]').then(
+    void onPrompt(question, CONTEXT).then(
       (answer) => {
         outcome = { answer };
       },
@@ -362,6 +366,8 @@ const DEPENDENTS: Partial<Record<Member, Effect[]>> = {
  * the helper refuses that answer with cannot_apply rather than skip the step.
  */
 const REFUSALS: [Member, Mode][] = [
+  // The columns are read again before the change, to check none was removed or locked meanwhile.
+  ['getAllColumns', 'throws later'],
   ['setColumnVisibilityModel', 'throws'],
   ['setColumnVisibilityModel', 'throws later'],
   ['state.columns.columnVisibilityModel', 'throws later'],
@@ -484,14 +490,17 @@ async function once(kind: Kind, detachAt: number, headersDetach = false) {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   let body: { grid?: unknown } | undefined;
   let sentAfter = -1;
+  let readsAtSend = new Map<string, number>();
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
     body = JSON.parse(String(init?.body));
     sentAfter = grid.access.count;
+    readsAtSend = new Map(grid.access.reads);
     return Response.json({ ok: true, data: ANSWERS[kind] }, { status: 201 });
   });
   const onPrompt = createPromptResolver({
     url: '/r',
     apiRef: { current: grid.api },
+    features: ON,
     // A `headers` function the grid detaches during, before it resolves.
     ...(headersDetach
       ? {
@@ -504,7 +513,7 @@ async function once(kind: Kind, detachAt: number, headersDetach = false) {
   });
   grid.reset();
   let outcome: Outcome | undefined;
-  void onPrompt('q', '[]').then(
+  void onPrompt('q', CONTEXT).then(
     (answer) => {
       outcome = { answer };
     },
@@ -513,7 +522,14 @@ async function once(kind: Kind, detachAt: number, headersDetach = false) {
     },
   );
   await vi.advanceTimersByTimeAsync(BOUND);
-  return { access: grid.access, outcome, body, sentAfter, listening: grid.listening() };
+  return {
+    access: grid.access,
+    readsAtSend,
+    outcome,
+    body,
+    sentAfter,
+    listening: grid.listening(),
+  };
 }
 
 /** More than any question touches, so every access gets its turn; checked below. */
@@ -532,10 +548,11 @@ describe('every access goes through the one gate, and none follows a detach', ()
   );
 
   test.each(['pivot', 'dataSource'] as const)(
-    "%s grid: the app's column is read once, its functions called once per option",
+    "%s grid: the app's column is read once before the request, its functions called once per option",
     async (kind) => {
-      const { access } = await once(kind, Number.POSITIVE_INFINITY);
-      const column = [...access.reads].filter(([member]) => /^(column|option)\./.test(member));
+      // An answer that shows or hides columns reads the columns once more, as they are then.
+      const { readsAtSend: reads } = await once(kind, Number.POSITIVE_INFINITY);
+      const column = [...reads].filter(([member]) => /^(column|option)\./.test(member));
       expect(column.map(([member]) => member).sort()).toEqual(
         [
           'column.field',
@@ -551,8 +568,8 @@ describe('every access goes through the one gate, and none follows a detach', ()
         ].filter((member) => member !== 'column.filterOperators'),
       );
       for (const [member, count] of column) expect(count, member).toBe(1);
-      expect(access.reads.get('call getOptionValue')).toBe(2);
-      expect(access.reads.get('call getOptionLabel')).toBe(2);
+      expect(reads.get('call getOptionValue')).toBe(2);
+      expect(reads.get('call getOptionLabel')).toBe(2);
     },
   );
 

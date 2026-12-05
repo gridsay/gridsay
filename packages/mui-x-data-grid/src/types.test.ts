@@ -152,6 +152,14 @@ const handWritten = (api: GridApiAt100): PromptResolverOptions => ({
   url: '/r',
   apiRef: { current: api },
 });
+// The same stand-in with a `state.columns` of its own, which 1.0.0 never read: it still fits.
+type GridApiAt100WithColumns = Omit<GridApiAt100, 'state'> & {
+  state: GridApiAt100['state'] & { columns: { orderedFields: string[] } };
+};
+const handWrittenWithColumns = (api: GridApiAt100WithColumns): PromptResolverOptions => ({
+  url: '/r',
+  apiRef: { current: api },
+});
 
 // The sentences may be reworded in a minor: code holding one must accept other words. The codes
 // are the contract and keep their literal types.
@@ -176,8 +184,9 @@ test("the package's own types fit the grid's onPrompt and apiRef", () => {
     sameAsTheGrid,
     breaking,
     handWritten,
+    handWrittenWithColumns,
     reworded,
     code,
     otherCode,
-  ]).toHaveLength(10);
+  ]).toHaveLength(11);
 });

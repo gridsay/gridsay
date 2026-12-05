@@ -103,11 +103,7 @@ describe('request', () => {
     const fetch = mockFetch();
     const { api } = fakeGrid({ disableColumnSorting: true });
     await resolver({ apiRef: { current: api } })('q', '[]');
-    expect(bodyOf().grid).toEqual({
-      accepts: ['hiddenColumns'],
-      disabled: ['sorting', 'charts'],
-      state: {},
-    });
+    expect(bodyOf().grid).toEqual({ disabled: ['sorting', 'charts'], state: {} });
     fetch.mockRestore();
   });
 
@@ -504,23 +500,190 @@ describe('showing and hiding columns', () => {
     grid.api.state.columns = { columnVisibilityModel: model };
     return grid;
   };
-  const ask = async (api: GridApi | null, hidden?: string[], patch: Partial<PromptData> = {}) => {
+  /** As MUI builds it: every column, the checkbox column included. */
+  const entries = (...fields: string[]) =>
+    JSON.stringify(['__check__', ...fields].map((field) => ({ field })));
+  const CONTEXT = entries('name', 'email', 'salary', 'region');
+  const ON: Partial<PromptResolverOptions> = { features: { columnVisibility: true } };
+  const ask = async (
+    api: GridApi | null,
+    hidden?: string[],
+    patch: Partial<PromptData> = {},
+    options: Partial<PromptResolverOptions> = ON,
+    context = CONTEXT,
+  ) => {
     const data = answer(hidden ? { ...patch, hiddenColumns: hidden } : patch);
     reply = () => json({ ok: true, data });
-    return resolver({ apiRef: { current: api } })('q', '[]');
+    return resolver({ apiRef: { current: api }, ...options })('q', context);
   };
+  /** The request body, around the `grid` written out. */
+  const body = (grid?: string, context = CONTEXT) =>
+    `{"context":${JSON.stringify(context)},"query":"q","options":{}${grid ? `,"grid":${grid}` : ''}}`;
 
-  const OFFERED =
-    '{"context":"[]","query":"q","options":{},"grid":{"accepts":["hiddenColumns"],"columns":{"email":{"sortable":false,"hideable":false}},"state":{"hiddenColumns":["salary"]}}}';
+  const OFFERED = body(
+    '{"accepts":["hiddenColumns"],"columns":{"email":{"sortable":false,"hideable":false}},"state":{"hiddenColumns":["salary"]}}',
+  );
   // What 1.0.0 sends for the same grid, written out.
-  const V1 =
-    '{"context":"[]","query":"q","options":{},"grid":{"columns":{"email":{"sortable":false}},"state":{}}}';
-  const UNDESCRIBED = '{"context":"[]","query":"q","options":{}}';
+  const V1 = body('{"columns":{"email":{"sortable":false}},"state":{}}');
+  const UNDESCRIBED = body();
 
-  test('offered with apiRef: accepts, the locked column and the hidden ones', async () => {
+  test('offered with apiRef and the feature on: accepts, the locked column and the hidden ones', async () => {
     mockFetch();
     await ask(visibilityGrid().api);
     expect(sent[0]?.init.body).toBe(OFFERED);
+  });
+
+  test.each<[string, Partial<PromptResolverOptions>]>([
+    ['left out', {}],
+    ['off', { features: { columnVisibility: false } }],
+    ['given no entry', { features: {} }],
+  ])(
+    'with the feature %s: the request is 1.0.0’s, byte for byte, and an answer’s hiddenColumns is dropped',
+    async (_, options) => {
+      mockFetch();
+      const { api, grid } = visibilityGrid();
+      const response = await ask(api, ['name'], {}, options);
+      expect(sent[0]?.init.body).toBe(V1);
+      expect('hiddenColumns' in response).toBe(false);
+      expect(grid.visibilityChanges).toEqual([]);
+    },
+  );
+
+  test.each<[string, (grid: ReturnType<typeof visibilityGrid>) => void, string, string]>([
+    [
+      'an actions column',
+      (grid) => grid.grid.columns.push(column('actions', { type: 'actions' })),
+      entries('name', 'email', 'salary', 'region', 'actions'),
+      '{"accepts":["hiddenColumns"],"columns":{"email":{"sortable":false,"hideable":false}},"state":{"hiddenColumns":["salary"]}}',
+    ],
+    [
+      'a column the posted context does not list',
+      (grid) => grid.grid.columns.push(column('late')),
+      CONTEXT,
+      '{"accepts":["hiddenColumns"],"columns":{"email":{"sortable":false,"hideable":false}},"state":{"hiddenColumns":["salary"]}}',
+    ],
+    [
+      'a column the context lists only as derived from another',
+      (grid) => grid.grid.columns.push(column('year')),
+      JSON.stringify([...JSON.parse(CONTEXT), { field: 'year', derivedFrom: 'salary' }]),
+      '{"accepts":["hiddenColumns"],"columns":{"email":{"sortable":false,"hideable":false}},"state":{"hiddenColumns":["salary"]}}',
+    ],
+    [
+      'an ordinary column named with double underscores',
+      (grid) => grid.grid.columns.push(column('__cost__')),
+      entries('name', 'email', 'salary', 'region', '__cost__'),
+      '{"accepts":["hiddenColumns"],"columns":{"email":{"sortable":false,"hideable":false}},"state":{"hiddenColumns":["salary","__cost__"]}}',
+    ],
+  ])(
+    'hidden, %s: in the hidden columns only when the context lists it as a data column',
+    async (_, add, context, grid) => {
+      mockFetch();
+      const fixture = visibilityGrid({
+        salary: false,
+        actions: false,
+        late: false,
+        year: false,
+        __cost__: false,
+      });
+      add(fixture);
+      await ask(fixture.api, undefined, {}, ON, context);
+      expect(sent[0]?.init.body).toBe(body(grid, context));
+    },
+  );
+
+  test('an ordinary column named with double underscores can be hidden', async () => {
+    mockFetch();
+    const { api, grid } = visibilityGrid({});
+    grid.columns.push(column('__cost__'));
+    await ask(api, ['__cost__'], {}, ON, entries('name', 'email', 'salary', 'region', '__cost__'));
+    expect(grid.visibilityChanges).toEqual([{ __cost__: false }]);
+  });
+
+  test('a column the context lists only as derived from another cannot be hidden', async () => {
+    mockFetch();
+    const { api, grid } = visibilityGrid({});
+    grid.columns.push(column('year'));
+    const context = JSON.stringify([
+      ...JSON.parse(CONTEXT),
+      { field: 'year', derivedFrom: 'salary' },
+    ]);
+    await expect(ask(api, ['year'], {}, ON, context)).rejects.toMatchObject({
+      code: INVALID_ANSWER_CODE,
+    });
+    expect(grid.visibilityChanges).toEqual([]);
+  });
+
+  test.each<
+    [string, Partial<GridApi['state']> | ((grid: ReturnType<typeof visibilityGrid>) => void)]
+  >([
+    [
+      'every column locked',
+      (grid) => {
+        for (const c of grid.grid.columns) c.hideable = false;
+      },
+    ],
+    [
+      'a column whose hideable throws when read',
+      (grid) => {
+        Object.defineProperty(grid.grid.columns[1], 'hideable', {
+          get() {
+            throw new Error('not ready');
+          },
+        });
+      },
+    ],
+    ['a Map for a model', { columns: { columnVisibilityModel: new Map([['salary', false]]) } }],
+    ['a Date for a model', { columns: { columnVisibilityModel: new Date() } }],
+    [
+      '500 hidden data columns and the hidden checkbox column',
+      (grid) => {
+        const many = Array.from({ length: 499 }, (_, i) => `c${i}`);
+        grid.grid.columns.push(...many.map((field) => column(field)));
+        grid.api.state.columns = {
+          columnVisibilityModel: {
+            __check__: false,
+            salary: false,
+            ...Object.fromEntries(many.map((f) => [f, false])),
+          },
+        };
+      },
+    ],
+  ])('not offered with %s: the request is 1.0.0’s, description included', async (_, change) => {
+    mockFetch();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const grid = visibilityGrid();
+    if (typeof change === 'function') change(grid);
+    else Object.assign(grid.api.state, change);
+    await ask(grid.api, ['name']);
+    expect(sent[0]?.init.body).toBe(V1);
+  });
+
+  test.each<[string, (grid: ReturnType<typeof visibilityGrid>) => void]>([
+    [
+      'locked',
+      (grid) => {
+        grid.grid.columns = grid.grid.columns.map((c) =>
+          c.field === 'salary' ? { ...c, hideable: false } : c,
+        );
+      },
+    ],
+    [
+      'removed',
+      (grid) => {
+        grid.grid.columns = grid.grid.columns.filter((c) => c.field !== 'salary');
+      },
+    ],
+  ])('a column %s while the question is out: cannot_apply before any write', async (_, change) => {
+    mockFetch();
+    const fixture = visibilityGrid({ salary: false, region: false });
+    reply = () => {
+      change(fixture);
+      // "Show all columns": salary and region shown.
+      return json({ ok: true, data: answer({ hiddenColumns: [] }) });
+    };
+    const onPrompt = resolver({ apiRef: { current: fixture.api }, ...ON });
+    await expect(onPrompt('q', CONTEXT)).rejects.toMatchObject({ code: 'cannot_apply' });
+    expect(fixture.grid.visibilityChanges).toEqual([]);
   });
 
   type Grid = ReturnType<typeof visibilityGrid>;
@@ -538,14 +701,16 @@ describe('showing and hiding columns', () => {
       (grid) => {
         grid.api.state.sorting.sortModel = 'moved' as never;
       },
-      '{"context":"[]","query":"q","options":{},"grid":{"columns":{"email":{"sortable":false}}}}',
+      body('{"columns":{"email":{"sortable":false}}}'),
     ],
     [
       'in pivot mode',
       (grid) => {
         grid.api.state.pivoting.active = true;
       },
-      '{"context":"[]","query":"q","options":{},"grid":{"columns":{"email":{"sortable":false}},"state":{"pivoting":{"columns":[],"rows":[],"values":[]}}}}',
+      body(
+        '{"columns":{"email":{"sortable":false}},"state":{"pivoting":{"columns":[],"rows":[],"values":[]}}}',
+      ),
     ],
     [
       'with a model that is not a record of booleans',
@@ -569,32 +734,18 @@ describe('showing and hiding columns', () => {
       V1,
     ],
     [
-      'with more than 500 columns hidden',
-      (grid) => {
-        const many = Array.from({ length: 500 }, (_, i) => `c${i}`);
-        grid.grid.columns.push(...many.map((field) => column(field)));
-        grid.api.state.columns = {
-          columnVisibilityModel: {
-            salary: false,
-            ...Object.fromEntries(many.map((f) => [f, false])),
-          },
-        };
-      },
-      V1,
-    ],
-    [
       'with the column panel off',
       () => visibilityGrid(undefined, { disableColumnSelector: true }).api,
       V1,
     ],
     ["with the grid's settings unreadable", (grid) => ({ ...grid.api }), V1],
-  ])('not offered %s: the request is 1.0.0’s, byte for byte', async (_, change, body) => {
+  ])('not offered %s: the request is 1.0.0’s, byte for byte', async (_, change, expected) => {
     mockFetch();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const grid = visibilityGrid();
     const replaced = change(grid);
     await ask(replaced === undefined ? grid.api : replaced, ['salary']);
-    expect(sent[0]?.init.body).toBe(body);
+    expect(sent[0]?.init.body).toBe(expected);
   });
 
   test.each([
@@ -649,19 +800,19 @@ describe('showing and hiding columns', () => {
       api.state.columns = { columnVisibilityModel: { region: false } };
       return json({ ok: true, data: answer({ hiddenColumns: ['salary', 'name'] }) });
     };
-    await resolver({ apiRef: { current: api } })('q', '[]');
+    await resolver({ apiRef: { current: api }, ...ON })('q', CONTEXT);
     expect(grid.visibilityChanges).toEqual([{ region: false, name: false }]);
   });
 
   test('a grid in pivot mode by the time the answer comes: cannot_apply, pivot mode is not left', async () => {
     mockFetch();
     const { api, grid } = visibilityGrid();
-    const onPrompt = resolver({ apiRef: { current: api } });
+    const onPrompt = resolver({ apiRef: { current: api }, ...ON });
     reply = () => {
       api.state.pivoting.active = true;
       return json({ ok: true, data: answer({ hiddenColumns: ['salary', 'name'] }) });
     };
-    await expect(onPrompt('q', '[]')).rejects.toMatchObject({
+    await expect(onPrompt('q', CONTEXT)).rejects.toMatchObject({
       message: INVALID_ANSWER,
       code: 'cannot_apply',
     });
@@ -699,9 +850,11 @@ describe('showing and hiding columns', () => {
       api.state.pivoting.active = true;
       return json({ ok: true, data: answer({ ...patch, hiddenColumns: hidden }) });
     };
-    await expect(resolver({ apiRef: { current: api } })('q', '[]')).rejects.toMatchObject({
-      code: INVALID_ANSWER_CODE,
-    });
+    await expect(resolver({ apiRef: { current: api }, ...ON })('q', CONTEXT)).rejects.toMatchObject(
+      {
+        code: INVALID_ANSWER_CODE,
+      },
+    );
     expect(grid.pivotChanges).toEqual([]);
     expect(grid.visibilityChanges).toEqual([]);
   });
