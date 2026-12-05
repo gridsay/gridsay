@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { Grid } from './boundary';
-import { column, fakeGrid } from './fake-grid';
+import { column, fakeGrid, keepAside } from './fake-grid';
 import type { Column, GridApi } from './grid';
 import { boundedContext, readSnapshot } from './snapshot';
 import { gridSnapshotSchema } from './snapshot-schema';
@@ -180,8 +180,8 @@ test('sends an active pivot instead of its grouping', () => {
       columns: [{ field: 'orderDate-year', sort: 'desc' }],
       values: [{ field: 'revenue', aggFunc: 'sum' }],
     },
-    initialColumns: new Map(),
   };
+  keepAside(api, new Map());
   api.state.rowGrouping.model = ['country'];
   api.state.aggregation.model = { revenue: 'sum' };
   api.state.sorting.sortModel = [{ field: '__row_group_by_columns_group_country__', sort: 'asc' }];
@@ -202,9 +202,7 @@ test('columns and sorts the grid names after cell values when pivoting are not d
     column('row-alpha>->amount', { sortable: false }),
     column('row-beta>->amount', { sortable: false }),
   ];
-  api.state.pivoting.initialColumns = new Map([
-    ['amount', column('amount', { aggregable: false })],
-  ]);
+  keepAside(api, new Map([['amount', column('amount', { aggregable: false })]]));
   api.state.pivoting.active = true;
   api.state.pivoting.model = {
     columns: [{ field: 'id' }],
@@ -306,8 +304,8 @@ describe('while pivoting', () => {
         columns: [],
         values: [{ field: 'amount', aggFunc: 'sum' }],
       },
-      initialColumns: new Map(APP.map((c) => [c.field, c])),
     };
+    keepAside(api, new Map(APP.map((c) => [c.field, c])));
     return api;
   };
 
@@ -326,7 +324,7 @@ describe('while pivoting', () => {
 
   test("with the app's definitions unreadable, those two are left out and the rest is sent", () => {
     const api = pivotGrid();
-    api.state.pivoting.initialColumns = 'moved';
+    keepAside(api, 'moved');
     const failures: string[] = [];
     const grid = new Grid(api, (failure) => failures.push(failure.member));
     const snapshot = readSnapshot(grid, grid.columns(), grid.switches()).snapshot;

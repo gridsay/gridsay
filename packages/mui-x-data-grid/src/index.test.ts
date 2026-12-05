@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import type { PromptData, PromptRequest } from '@gridsay/core';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { gate } from './boundary';
-import { column, fakeGrid } from './fake-grid';
+import { column, fakeGrid, keepAside } from './fake-grid';
 import type { Column, GridApi } from './grid';
 import * as api from './index';
 import {
@@ -973,8 +973,8 @@ describe('follow-up questions on a grid in pivot mode', () => {
           Object.entries(v).map(([field, aggFunc]) => ({ field, aggFunc })),
         ),
       },
-      initialColumns: new Map(APP.map((c) => [c.field, c])),
     };
+    keepAside(api, new Map(APP.map((c) => [c.field, c])));
     api.state.filter.filterModel = {
       items: (step.filters ?? []).map((f) => ({
         field: f.column,

@@ -419,8 +419,10 @@ export class Grid {
   pivotSourceLimits(): Map<string, { groupable: unknown; aggregable: unknown }> | undefined {
     return this.use('state.pivoting.initialColumns', (api) => {
       const limits = new Map<string, { groupable: unknown; aggregable: unknown }>();
-      // A Map, from this realm or another: anything else throws here.
-      Reflect.apply(Map.prototype.forEach, api.state.pivoting.initialColumns, [
+      // Not in `GridApi`, so that a patch release leaves its type as it was. A Map, from this
+      // realm or another: anything else throws here.
+      const columns: unknown = Reflect.get(api.state.pivoting, 'initialColumns');
+      Reflect.apply(Map.prototype.forEach, columns, [
         (column: unknown, field: unknown) => {
           const { groupable, aggregable } = record(column, 'a pivot source column');
           limits.set(string(field, 'a pivot source column'), { groupable, aggregable });
