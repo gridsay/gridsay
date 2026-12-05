@@ -23,7 +23,7 @@ import {
   UNAUTHENTICATED_USER,
   UNEXPECTED_ERROR_CODE,
 } from './index';
-import { column, features, makeTable, type Row } from './test-table';
+import { column, features, makeTable, type Row, withoutHiding } from './test-table';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const readme = read('../README.md');
@@ -284,6 +284,11 @@ const optionChecks: Record<string, () => Promise<void>> = {
     expect(bodyOf(await askWith({ referenceId: 'u1' })).options).toEqual({
       metadata: { referenceId: 'u1' },
     }),
+  features: async () => {
+    expect(bodyOf(await askWith({})).grid?.accepts).toBeUndefined();
+    const on = await askWith({ features: { columnVisibility: true } });
+    expect(bodyOf(on).grid?.accepts).toEqual(['hiddenColumns']);
+  },
 };
 
 const section = (heading: string) => readme.split(`\n## ${heading}\n`)[1]?.split('\n## ')[0] ?? '';
@@ -560,6 +565,48 @@ describe('what the README says about the table', () => {
     expect(JSON.parse(bodyOf(rows).context)[0].examples).toEqual(['Lamp', 'Desk', 'Chair']);
     const cells = JSON.stringify(bodyOf(without));
     for (const row of DATA) expect(cells).not.toContain(String(row.name));
+  });
+
+  test('hidden columns are off unless switched on, need columnVisibilityFeature, and enableHiding: false keeps a column as it is', async () => {
+    const text = squash(section('What an answer changes'));
+    const on = 'features: { columnVisibility: true }';
+    expect(text).toContain(
+      `| Hidden columns | \`${on}\` in the options, \`columnVisibilityFeature\`, and a column that can hide |`,
+    );
+    expect(text).toContain(`- **Hidden columns** are off unless you switch them on: \`${on}\``);
+    expect(text).toContain('A column with `enableHiding: false` stays shown or hidden as it is');
+    expect(text).toContain(
+      '"Show all columns" shows every column the assistant sees that can hide',
+    );
+    expect(text).not.toMatch(/automatic/i);
+
+    const without = network();
+    const plain = constructTable({
+      features: withoutHiding,
+      columns: [{ id: 'name', accessorFn: (row: Row) => row.name }],
+      data: DATA,
+      getRowId: (row) => row.id,
+    });
+    await createTableAssistant(plain, { url: '/route', features: { columnVisibility: true } }).ask(
+      'q',
+    );
+    expect(bodyOf(without).grid?.accepts).toBeUndefined();
+
+    const sent = network(() => ok({ hiddenColumns: ['name'] }));
+    const table = makeTable(DATA, [column('name', { enableHiding: false }), column('price')], {
+      initialState: { columnVisibility: { name: false, price: false } },
+    });
+    const assistant = createTableAssistant(table, {
+      url: '/route',
+      features: { columnVisibility: true },
+    });
+    await assistant.ask('show all columns');
+    expect(bodyOf(sent).grid).toMatchObject({
+      accepts: ['hiddenColumns'],
+      columns: { name: { hideable: false } },
+      state: { hiddenColumns: ['name', 'price'] },
+    });
+    expect(table.store.get().columnVisibility).toEqual({ name: false });
   });
 
   test('an answer clears the search box, which is a global filter', async () => {

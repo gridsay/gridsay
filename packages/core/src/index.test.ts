@@ -219,6 +219,25 @@ describe('readResponse', () => {
     );
   });
 
+  test('reads the hidden columns when they come, as column ids within the same caps', async () => {
+    const read = (hiddenColumns: unknown) =>
+      readResponse(Response.json({ ok: true, data: { ...data, hiddenColumns } }));
+    expect(await readResponse(Response.json({ ok: true, data }))).not.toHaveProperty(
+      'hiddenColumns',
+    );
+    expect((await read([])).hiddenColumns).toEqual([]);
+    expect((await read(['price', 'brand'])).hiddenColumns).toEqual(['price', 'brand']);
+    const ids = Array.from({ length: 500 }, (_, index) => `c${index}`);
+    expect((await read(ids)).hiddenColumns).toEqual(ids);
+    expect((await read(['x'.repeat(255)])).hiddenColumns).toEqual(['x'.repeat(255)]);
+    for (const wrong of ['price', null, {}, [1], [null], [...ids, 'c500'], ['x'.repeat(256)]]) {
+      await expect(read(wrong)).rejects.toMatchObject({
+        message: INVALID_ANSWER,
+        code: INVALID_ANSWER_CODE,
+      });
+    }
+  });
+
   test('rejects an interrupted body', async () => {
     const body = new ReadableStream({
       start: (controller) => controller.error(new Error('reset')),

@@ -39,12 +39,14 @@ export type TableColumn = {
   getCanSort?: () => boolean;
   getSortFn?: () => unknown;
   getCanGroup?: () => boolean;
+  getCanHide?: () => boolean;
 };
 
 type Filter = { id: string; value: unknown };
 type Sort = { id: string; desc: boolean };
 type Pagination = { pageIndex: number; pageSize: number };
 type Expanded = true | Readonly<Record<string, boolean>>;
+type Visibility = Record<string, boolean>;
 
 /** The slices of table state the plugin reads and writes. */
 export type TableSlices = {
@@ -53,6 +55,9 @@ export type TableSlices = {
   sorting?: readonly Sort[];
   grouping?: readonly string[];
   rowSelection?: Readonly<Record<string, true>>;
+  columnVisibility?: Readonly<Visibility>;
+  /** Columns to hide and show, made on whatever map the table holds when it takes them. */
+  visibilityChange?: { hide: readonly string[]; show: readonly string[] };
   pagination?: Readonly<Pagination>;
   expanded?: Expanded;
 };
@@ -79,6 +84,7 @@ export type AssistantTable = {
   setSorting?: (sorting: Sort[]) => void;
   setGrouping?: (grouping: string[]) => void;
   setRowSelection?: (selection: Record<string, true>) => void;
+  setColumnVisibility?: (updater: (previous: Visibility) => Visibility) => void;
   setPagination?: (pagination: Pagination) => void;
   setExpanded?: (expanded: true | Record<string, boolean>) => void;
 };
