@@ -23,7 +23,7 @@ import {
   UNAUTHENTICATED_USER,
   UNEXPECTED_ERROR_CODE,
 } from './index';
-import { column, features, makeTable, type Row } from './test-table';
+import { column, features, makeTable, type Row, withoutHiding } from './test-table';
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const readme = read('../README.md');
@@ -560,6 +560,37 @@ describe('what the README says about the table', () => {
     expect(JSON.parse(bodyOf(rows).context)[0].examples).toEqual(['Lamp', 'Desk', 'Chair']);
     const cells = JSON.stringify(bodyOf(without));
     for (const row of DATA) expect(cells).not.toContain(String(row.name));
+  });
+
+  test('hidden columns need columnVisibilityFeature, and enableHiding: false keeps a column as it is', async () => {
+    const text = squash(section('What an answer changes'));
+    expect(text).toContain(
+      '| Hidden columns | `columnVisibilityFeature`, and a column that can hide |',
+    );
+    expect(text).toContain('A column with `enableHiding: false` stays shown or hidden as it is');
+    expect(text).toContain('"Show all columns" shows every column that can hide');
+
+    const without = network();
+    const plain = constructTable({
+      features: withoutHiding,
+      columns: [{ id: 'name', accessorFn: (row: Row) => row.name }],
+      data: DATA,
+      getRowId: (row) => row.id,
+    });
+    await createTableAssistant(plain, { url: '/route' }).ask('q');
+    expect(bodyOf(without).grid?.accepts).toBeUndefined();
+
+    const sent = network(() => ok({ hiddenColumns: ['name'] }));
+    const table = makeTable(DATA, [column('name', { enableHiding: false }), column('price')], {
+      initialState: { columnVisibility: { name: false, price: false } },
+    });
+    await createTableAssistant(table, { url: '/route' }).ask('show all columns');
+    expect(bodyOf(sent).grid).toMatchObject({
+      accepts: ['hiddenColumns'],
+      columns: { name: { hideable: false } },
+      state: { hiddenColumns: ['name', 'price'] },
+    });
+    expect(table.store.get().columnVisibility).toEqual({ name: false });
   });
 
   test('an answer clears the search box, which is a global filter', async () => {

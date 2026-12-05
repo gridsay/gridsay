@@ -1,6 +1,6 @@
 # @gridsay/tanstack-table
 
-Your users ask a TanStack Table in plain words: "orders over 500 from Germany, newest first". The helper describes your table to Gridsay, sends the question, and applies the answer to the table: filters, sorting, grouping, or the top rows selected. All of the answer, or none of it, unless `reset()` comes while it is being applied. Where this stands: [gridsay.com/features#status](https://gridsay.com/features#status). More: [gridsay.com/product/tanstack-table](https://gridsay.com/product/tanstack-table) and [gridsay.com/docs/tanstack-table](https://gridsay.com/docs/tanstack-table).
+Your users ask a TanStack Table in plain words: "orders over 500 from Germany, newest first". The helper describes your table to Gridsay, sends the question, and applies the answer to the table: filters, sorting, grouping, the columns shown, or the top rows selected. All of the answer, or none of it, unless `reset()` comes while it is being applied. Where this stands: [gridsay.com/features#status](https://gridsay.com/features#status). More: [gridsay.com/product/tanstack-table](https://gridsay.com/product/tanstack-table) and [gridsay.com/docs/tanstack-table](https://gridsay.com/docs/tanstack-table).
 
 TanStack Table is headless, and so is this package: it ships no interface. You bring the input box (step 4).
 
@@ -281,21 +281,24 @@ A question the assistant declines (422) is charged. A question Gridsay fails to 
 
 ## What an answer changes
 
-An answer sets filters, sorting, grouping, and the selection of the first rows, each only when you registered what it needs:
+An answer sets filters, sorting, grouping, which columns are hidden, and the selection of the first rows, each only when you registered what it needs:
 
 | Answer | Needs on the table |
 |---|---|
 | Filters | `columnFilteringFeature` and `filteredRowModel`, and not `manualFiltering` |
 | Sorting | `rowSortingFeature` and `sortedRowModel`, or `manualSorting` |
 | Grouping | `columnGroupingFeature` and `assistantGroupedRowModel()`, or `manualGrouping` |
+| Hidden columns | `columnVisibilityFeature`, and a column that can hide |
 | Top rows selected | `rowSelectionFeature`, and `enableRowSelection` not `false` |
 
 Whatever is missing is reported to Gridsay as switched off, and a question that needs it gets a sentence back.
 
-It never changes totals, pivots or charts: a question that needs one gets a sentence back. It does not touch column visibility, order, pinning or sizing, or paging. An answer that changes filters, sorting or grouping sends the table to its first page, as TanStack does for any such change; undo puts the page and the open groups back as they were.
+It never changes totals, pivots or charts: a question that needs one gets a sentence back. It does not touch column order, pinning or sizing, or paging. An answer that changes filters, sorting or grouping sends the table to its first page, as TanStack does for any such change; undo puts the page and the open groups back as they were.
 
 - **Filtering runs in the browser.** A table that filters on its server (`manualFiltering`) cannot be filtered by the assistant. With `manualSorting` or `manualGrouping` the assistant sets the sorting or grouping state, and fetching the rows in that order is your code.
 - **An answer is the whole filter.** It replaces the column filters, including any you set by hand, and clears a global filter, such as a search box. Every question sends the table's current sorting and grouping and the filters an earlier answer set, so a header click that sorts is part of the next question.
+- **Hidden columns.** A question can hide and show columns: "hide the country column", "show all columns". Only the columns the answer hides or shows change, so a column the user hides or shows while the question waits stays as they left it. "Show all columns" shows every column that can hide, those your app hid at the start too, and a question may hide every column. A column with `enableHiding: false` stays shown or hidden as it is, and with `enableHiding: false` on the table no column changes. Undo after an answer that changed the columns puts them back as they were; after any other answer it leaves them alone.
+- **Render the visible columns**, with `getVisibleLeafColumns()` and `row.getVisibleCells()`: `getAllLeafColumns()` and `getAllCells()` show hidden columns too. A column that grouping takes out of the table (`groupedColumnMode: 'remove'`) is not sent, so no question shows or hides it. With more than 500 columns hidden, questions cannot hide or show columns.
 - **State you own** (React state passed as `state` with `onSortingChange`, say) must show the answer within one second. Otherwise the table is put back and `ask` rejects with `cannot_apply`.
 - **Top rows** are the first rows of the table in the order shown, inside groups too.
 - **TanStack's own grouped row model** does not group for the assistant; use `assistantGroupedRowModel()`.
@@ -308,7 +311,7 @@ The assistant sees the columns that have an accessor. Display columns are not se
 - **`assistantColumn`** is `filterFn: assistantFilter`, `sortFn: assistantSort` and `sortUndefined: false`. Set it as `defaultColumn` or spread it into a column. If no column has the filter function, the helper warns once in the browser console.
 - **A column with its own `filterFn` or `sortFn` is left to you**, and so is one with `enableColumnFilter`, `enableSorting` or `enableGrouping` set to `false`. The assistant is told it cannot filter, sort or group by it.
 - **`meta.assistant`** is `{ type, description, options, examples }`, all optional. `type` is `string`, `number`, `date`, `dateTime`, `boolean` or `singleSelect`; without one it is read from the first 100 rows, and anything unclear is `string`. A `singleSelect` needs its `options`: values, or `{ value, label }`. `examples` are sent only when you set them: a list, or `true` for up to five values from the rows.
-- **What is sent**: your question, each column's id, header, type and description, which features are on, and the table's current sorting and grouping and the filters an answer set. Your rows are not sent, apart from the `examples` you ask for and the options you list.
+- **What is sent**: your question, each column's id, header, type and description, which features are on, and the table's current sorting and grouping and the filters an answer set. With `columnVisibilityFeature` it also sends which columns are hidden and which cannot hide; a hidden column is sent like any other. Your rows are not sent, apart from the `examples` you ask for and the options you list.
 
 ## Versions
 
