@@ -43,7 +43,11 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
       sorting: { sortModel: [] },
       rowGrouping: { model: [] },
       aggregation: { model: {} },
-      pivoting: { active: false, model: { columns: [], rows: [], values: [] } },
+      pivoting: {
+        active: false,
+        model: { columns: [], rows: [], values: [] },
+        initialColumns: new Map<string, Column>(),
+      },
       chartsIntegration: { activeChartId: '' },
       rows: { loading: false },
       columns: { columnVisibilityModel: {} },

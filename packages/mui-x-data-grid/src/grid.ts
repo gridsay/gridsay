@@ -89,6 +89,8 @@ export type GridApi = {
         rows: { field: string; hidden?: boolean }[];
         values: { field: string; aggFunc: string; hidden?: boolean }[];
       };
+      /** The columns as the app defined them, kept aside while pivoting: any value fits. */
+      initialColumns?: unknown;
     };
     chartsIntegration: { activeChartId: string };
     rows: { loading?: boolean };

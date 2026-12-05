@@ -6,7 +6,7 @@ import type { PromptData, PromptRequest } from '@gridsay/core';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { gate } from './boundary';
 import { column, fakeGrid } from './fake-grid';
-import type { GridApi } from './grid';
+import type { Column, GridApi } from './grid';
 import * as api from './index';
 import {
   CONNECTION_FAILED,
@@ -917,6 +917,96 @@ describe('showing and hiding columns', () => {
     expect('hiddenColumns' in response).toBe(false);
     expect(off.grid.visibilityChanges).toEqual([]);
     expect('hiddenColumns' in (await ask(null, ['name']))).toBe(false);
+  });
+});
+
+describe('follow-up questions on a grid in pivot mode', () => {
+  // As written by the app; `note` cannot be totalled or grouped.
+  const APP: Column[] = [
+    column('country'),
+    column('status'),
+    column('amount', { type: 'number' }),
+    column('quantity', { type: 'number' }),
+    column('paid', { type: 'boolean' }),
+    column('note', { aggregable: false, groupable: false }),
+  ];
+  type Pivot = Extract<PromptData['pivoting'], { rows: string[] }>;
+  const pivot = (rows: string[], across: [string, 'asc' | 'desc'], values: string[]): Pivot => ({
+    rows,
+    columns: [{ column: across[0], direction: across[1] }],
+    values: values.map((field) => ({ [field]: 'sum' as const })),
+  });
+  const PAID = [{ column: 'paid', operator: 'is', value: 'true' }];
+  const STEPS: [string, Partial<PromptData> & { pivoting: Pivot }][] = [
+    [
+      'Show total amount by country, with statuses across the top.',
+      { pivoting: pivot(['country'], ['status', 'asc'], ['amount']) },
+    ],
+    [
+      'Add total quantity beside amount.',
+      { pivoting: pivot(['country'], ['status', 'asc'], ['amount', 'quantity']) },
+    ],
+    [
+      'Keep this table and show only paid orders.',
+      { pivoting: pivot(['country'], ['status', 'asc'], ['amount', 'quantity']), filters: PAID },
+    ],
+    [
+      'Put the status headings in reverse alphabetical order.',
+      { pivoting: pivot(['country'], ['status', 'desc'], ['amount', 'quantity']), filters: PAID },
+    ],
+    [
+      'Swap the axes and keep the paid-order amounts and quantities.',
+      { pivoting: pivot(['status'], ['country', 'asc'], ['amount', 'quantity']), filters: PAID },
+    ],
+  ];
+
+  /** What the grid does with a pivot answer: its columns, each with its pivot-mode overrides. */
+  const applyAnswer = (fixture: ReturnType<typeof fakeGrid>, step: (typeof STEPS)[number][1]) => {
+    const { api, grid } = fixture;
+    grid.columns = APP.map((c) => ({ ...c, groupable: false, aggregable: false, hideable: false }));
+    api.state.pivoting = {
+      active: true,
+      model: {
+        rows: step.pivoting.rows.map((field) => ({ field })),
+        columns: step.pivoting.columns.map((c) => ({ field: c.column, sort: c.direction })),
+        values: step.pivoting.values.flatMap((v) =>
+          Object.entries(v).map(([field, aggFunc]) => ({ field, aggFunc })),
+        ),
+      },
+      initialColumns: new Map(APP.map((c) => [c.field, c])),
+    };
+    api.state.filter.filterModel = {
+      items: (step.filters ?? []).map((f) => ({
+        field: f.column,
+        operator: f.operator,
+        value: f.value,
+      })),
+    };
+  };
+
+  test('each question describes the app’s limits, not the grid’s pivot-mode ones', async () => {
+    mockFetch();
+    const fixture = fakeGrid();
+    fixture.api.state.chartsIntegration.activeChartId = 'main';
+    fixture.grid.columns = APP;
+    const onPrompt = resolver({ apiRef: { current: fixture.api } });
+    for (const [index, [question, step]] of STEPS.entries()) {
+      reply = () => json({ ok: true, data: answer(step) });
+      await onPrompt(question, '[]');
+      const previous = STEPS[index - 1]?.[1];
+      const grid = bodyOf(index).grid;
+      // The measures stay ones a question may total; the app's own restriction stays.
+      expect(grid?.columns, question).toEqual({ note: { groupable: false, aggregable: false } });
+      expect(grid?.state, question).toEqual(
+        previous
+          ? {
+              ...(previous.filters ? { filters: previous.filters } : {}),
+              pivoting: previous.pivoting,
+            }
+          : {},
+      );
+      applyAnswer(fixture, step);
+    }
   });
 });
 

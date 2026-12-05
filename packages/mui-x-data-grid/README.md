@@ -204,7 +204,8 @@ back fails too, the columns can stay as the answer set them, in part or in whole
   (`disableColumnFilter`, `disableColumnSorting`, `disableRowGrouping`, `disableAggregation`,
   `disablePivoting`, `rowSelection`, `rowGroupingColumnMode`, `dataSource`,
   `disableColumnSelector`) and its state (filters, sorting, row grouping, aggregation, pivot mode
-  and model, the active chart, whether rows are loading, the column visibility model), your column
+  and model, the column definitions it keeps aside while pivoting, the active chart, whether rows
+  are loading, the column visibility model), your column
   definitions and functions (`valueOptions`, `getOptionValue`, `getOptionLabel`, and what they
   return), and each of the helper's own steps on it (subscribing to its events, leaving pivot mode,
   keeping a chart's aggregation, selecting the top rows, showing and hiding columns). The one
