@@ -9,11 +9,12 @@ import {
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
 import { Grid } from './boundary';
-import { type GridApi, gridWarning } from './grid';
+import { type GridApi, gridWarning, type Visibility } from './grid';
 import { finish, oneAtATime, type PromptResolver, type Sent } from './queue';
 import { boundedContext, readSnapshot } from './snapshot';
 
 export {
+  CANNOT_APPLY_CODE,
   CONNECTION_FAILED_CODE,
   GridsayError,
   INVALID_ANSWER_CODE,
@@ -152,6 +153,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     const headers = await requestHeaders(requestOptions);
     const body: PromptRequest = { context: boundedContext(context), query, options: promptOptions };
     if (conversationId !== undefined) body.conversationId = conversationId;
+    let visibility: Visibility | undefined;
     // Only while the grid is in the document; found detached at any access, the description is
     // dropped and the question goes out as from the grid's own resolver.
     if (grid?.connected()) {
@@ -159,7 +161,10 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
         const columns = grid.columns();
         const described = readSnapshot(grid, columns, grid.switches());
         // Checked once more after the last read: a grid that left during it is not described.
-        if (!grid.detached && grid.connected()) body.grid = described;
+        if (!grid.detached && grid.connected()) {
+          body.grid = described.snapshot;
+          visibility = described.visibility;
+        }
       } catch (error) {
         // Whatever was thrown, and whatever its class: the question goes out undescribed.
         grid.undescribed(error);
@@ -173,7 +178,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
       throw new GridsayError(CONNECTION_FAILED, { code: CONNECTION_FAILED_CODE, cause });
     }
     const data = await readResponse(response);
-    return finish(grid, data);
+    return finish(grid, data, visibility);
   }
 
   // An `apiRef` that throws when read is a grid the helper cannot see: reported once, not described.

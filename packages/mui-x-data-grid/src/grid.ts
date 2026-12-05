@@ -1,4 +1,10 @@
-import type { PromptData } from '@gridsay/core';
+import {
+  CANNOT_APPLY_CODE,
+  GridsayError,
+  INVALID_ANSWER,
+  INVALID_ANSWER_CODE,
+  type PromptData,
+} from '@gridsay/core';
 import type { Grid } from './boundary';
 
 // Declared here, not taken from the grid's types, so a grid release cannot change this package's API.
@@ -41,6 +47,7 @@ export type Column = {
   groupable?: boolean;
   pivotable?: boolean;
   aggregable?: boolean;
+  hideable?: boolean;
   availableAggregationFunctions?: string[];
   filterOperators?: readonly { value: string; requiresFilterValue?: boolean }[];
   valueOptions?: ValueOption[] | ((params: { field: string }) => ValueOption[]);
@@ -59,6 +66,9 @@ export type GridApi = {
   ) => void;
   setAggregationModel: (model: Record<string, string>) => void;
   setPivotActive: (active: boolean | ((prev: boolean) => boolean)) => void;
+  // Optional, as are `state.columns` and `Column.hideable`, so a stand-in written for 1.0.0 still
+  // fits; without them, no question shows or hides columns.
+  setColumnVisibilityModel?: (model: Record<string, boolean>) => void;
   subscribeEvent: (event: 'rowsSet' | 'aggregationModelChange', handler: () => void) => () => void;
   rootElementRef: { readonly current: { readonly isConnected: boolean } | null };
   state: {
@@ -82,7 +92,18 @@ export type GridApi = {
     };
     chartsIntegration: { activeChartId: string };
     rows: { loading?: boolean };
+    columns?: { columnVisibilityModel: Record<string, boolean> };
   };
+};
+
+/** What a question that let the answer show and hide columns told the server. */
+export type Visibility = {
+  /** The columns in the description. */
+  described: Set<string>;
+  /** Those of them without `hideable: false`. */
+  hideable: Set<string>;
+  /** Those of them hidden when the question was asked, in column order. */
+  hidden: Set<string>;
 };
 
 /** Generated grouping columns, as exported by the grid (`GRID_ROW_GROUPING_SINGLE_GROUPING_FIELD`). */
@@ -168,15 +189,63 @@ const keepAggregation = (grid: Grid, aggregation: PromptData['aggregation']) =>
   });
 
 /**
+ * Applies what the answer changed against what the question sent, to a copy of the model as it is
+ * now, so a column shown or hidden by hand meanwhile stays so. Only described columns without
+ * `hideable: false` change. One write; when the grid does not take it, one try to put the model
+ * back. Gives the error to reject with, if any.
+ */
+function showAndHide(grid: Grid, sent: Visibility, hidden: Set<string>): GridsayError | undefined {
+  const refused = (cause?: unknown) =>
+    new GridsayError(INVALID_ANSWER, { code: CANNOT_APPLY_CODE, cause });
+  // In pivot mode the grid shows its pivot columns: a change of the model would not be seen.
+  if (grid.pivotActive() !== false) return refused();
+  const model = grid.visibilityModel();
+  if (!model) return refused();
+  const next = { ...model };
+  let changed = false;
+  for (const field of sent.hideable) {
+    const hide = hidden.has(field);
+    // Left alone when the answer did not change it, or when it is already as the answer says.
+    if (hide === sent.hidden.has(field) || hide === (next[field] === false)) continue;
+    if (hide) next[field] = false;
+    else delete next[field];
+    changed = true;
+  }
+  if (!changed) return undefined;
+  const failed = grid.setVisibility(next);
+  if (!failed) return undefined;
+  grid.setVisibility(model);
+  return refused(failed.thrown);
+}
+
+/**
  * Prepares a checked answer for the grid. `response` goes back to the grid, which applies it
  * synchronously; `applied` settles once the helper has finished its own changes after that.
  * Each step runs only on what the steps before it confirmed; the rest is left to the grid.
+ * `visibility`: what the question sent, when it let the answer show and hide columns.
  */
-export async function adapt(grid: Grid, data: PromptData) {
+export async function adapt(grid: Grid, answer: PromptData, visibility: Visibility | undefined) {
+  // The grid, and the conversation it keeps, get the answer without what only the helper applies.
+  const { hiddenColumns, ...data } = answer;
+  // Dropped when the question did not offer it; checked before any step when it did.
+  const sent = hiddenColumns && visibility;
+  const hidden = new Set(hiddenColumns);
+  if (
+    sent &&
+    ('columns' in data.pivoting || [...hidden].some((field) => !sent.described.has(field)))
+  ) {
+    throw new GridsayError(INVALID_ANSWER, { code: INVALID_ANSWER_CODE });
+  }
   // A grid whose root is not in the document takes none of the helper's steps: it gets the
   // answer as it is, exactly as from the grid's own resolver.
   const asItIs = { response: data, applied: Promise.resolve() };
   if (!grid.connected()) return asItIs;
+  if (sent) {
+    // Before the grid applies the rest: a refusal here stops the whole answer.
+    const refused = showAndHide(grid, sent, hidden);
+    if (!grid.connected()) return asItIs;
+    if (refused) throw refused;
+  }
   // Read again: the grid may have changed its settings while the question was out.
   const on = grid.switches();
   const pivots = (on ? on.pivoting : true) && 'columns' in data.pivoting;

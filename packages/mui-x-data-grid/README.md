@@ -28,7 +28,9 @@ With every question, the resolver posts to your `url`:
   the limits you set (`filterable`, `sortable`, `groupable`, `pivotable` or `aggregable` set to `false`, and the names in `availableAggregationFunctions` as you wrote them); for `singleSelect` and `multiSelect` columns
   only, the value and label of each of the first 500 options, the same whether data sampling is
   on or off; and the filters (with the values typed or picked in them, when they are text, numbers, booleans or dates), sorting, grouping,
-  aggregation and pivot;
+  aggregation and pivot. When a question can show and hide columns (see
+  [below](#showing-and-hiding-columns)), also the columns set to `hideable: false` and the
+  fields of the columns hidden now;
 - `additionalContext`, `privateMode` and `referenceId`, when you set them;
 - in the headers: always `content-type: application/json` (your own `headers` can replace it),
   then your own `headers`, `x-api-key` when you set `publishableKey`, and
@@ -95,6 +97,7 @@ The helper's own failures, each code exported as `<NAME>_CODE` beside its senten
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. |
+| `cannot_apply` | `INVALID_ANSWER` | An answer that shows or hides columns could not be applied: the grid was in pivot mode by the time it came, or did not take the change (what it threw is in `cause`, and the helper put the columns back once). The grid applies nothing of that answer. |
 
 An error from the gateway keeps the gateway's own code, `status`, `retryAfter` and `detail`; a 401 that names no code keeps its sentence, `status` and `detail` but not `retryAfter`.
 
@@ -115,6 +118,8 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   grid generates (single or multiple grouping-column mode); other sorts are kept.
 - **Leaving pivot mode** no longer brings back the grouping and aggregation from before the pivot.
 - **A chart follow-up** keeps the aggregation it asked for.
+- **Questions can show and hide columns.** See
+  [Showing and hiding columns](#showing-and-hiding-columns).
 - **One prompt at a time.** A prompt sent while another is running on the same grid waits for it,
   for a bounded time, then is sent anyway; with `apiRef`, every resolver created for the same grid shares that line. If that time passes, both prompts are in flight and each answer is applied when it is ready,
   so the two can interleave. A failed prompt does not block the next one. The request itself has no
@@ -126,6 +131,33 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   resolver and with this helper alike, the overlapping prompt is lost from the conversation; the
   difference is that with this helper the first prompt ends as successful instead of staying at
   "Processing…".
+
+## Showing and hiding columns
+
+With `apiRef`, a question can show and hide columns: "hide the email column", "show the region
+column again", "only show name and amount", "show all columns". The helper offers it on a question
+when all of these hold, and otherwise sends what 1.0.0 sends, with which a question cannot show or
+hide columns:
+
+- the grid is in the document and its current view could be read;
+- the grid is not in pivot mode;
+- the column panel is on (`disableColumnSelector` is not set);
+- the grid has its column visibility model and `setColumnVisibilityModel`, as 9.18.0 does;
+- at most 500 columns are hidden.
+
+**Locking a column.** Set `hideable: false` on a column, as you do to take it out of the column
+menu and panel: a question then never shows or hides it, and "show all columns" leaves it hidden if
+it is. Every other column can be shown, including columns your app starts hidden, such as through
+`initialState`, and every column can be hidden. Columns the grid adds itself, such as the checkbox
+column, are never changed.
+
+**How the change is made.** The helper changes the column visibility model itself, with one
+`setColumnVisibilityModel` call, before it hands the rest of the answer to the grid. It changes only
+what the answer changed compared with what the question sent, so a column you show or hide by hand
+while the question is out stays as you left it. An answer that names a column the question did not
+describe, or that shows or hides columns and pivots too, is refused with `invalid_answer`. If the
+grid is in pivot mode by the time the answer comes, or does not take the change, the question fails
+with `cannot_apply` and the grid applies nothing of the answer.
 
 ## When something goes wrong after the answer arrives
 
@@ -152,11 +184,12 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
 - **Part of the grid fails: an untested grid version, or a callback of yours.** Every call into the
   grid goes through one guarded path: reading its private API, its root props
   (`disableColumnFilter`, `disableColumnSorting`, `disableRowGrouping`, `disableAggregation`,
-  `disablePivoting`, `rowSelection`, `rowGroupingColumnMode`, `dataSource`) and its state (filters,
-  sorting, row grouping, aggregation, pivot mode and model, the active chart, whether rows are
-  loading), your column definitions and functions (`valueOptions`, `getOptionValue`,
-  `getOptionLabel`, and what they return), and each of the helper's own steps on it (subscribing to
-  its events, leaving pivot mode, keeping a chart's aggregation, selecting the top rows). The one
+  `disablePivoting`, `rowSelection`, `rowGroupingColumnMode`, `dataSource`,
+  `disableColumnSelector`) and its state (filters, sorting, row grouping, aggregation, pivot mode
+  and model, the active chart, whether rows are loading, the column visibility model), your column
+  definitions and functions (`valueOptions`, `getOptionValue`, `getOptionLabel`, and what they
+  return), and each of the helper's own steps on it (subscribing to its events, leaving pivot mode,
+  keeping a chart's aggregation, selecting the top rows, showing and hiding columns). The one
   thing the helper does on a grid that has left the document is remove its own listeners. A part
   that is missing, in another shape, or throws is a failure. An error thrown by the grid or by your
   own callbacks (such as `onPivotActiveChange`) during these steps is reported in the console and
@@ -167,7 +200,8 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   filters leave) and keeping a chart's aggregation; it never selects rows of a page whose loading it
   could not see end. Every wait on the grid has a bound and always ends. The grid's current view is
   sent whole or not at all, so the server keeps the conversation's last answer rather than being
-  told a part is empty.
+  told a part is empty. Showing and hiding columns is not skipped once offered: when the change an
+  answer makes cannot be read or made, that question fails with `cannot_apply`.
 - **The console warning.** Each part of the grid that fails is reported once per resolver, when
   the question that met it has settled, however it ended. The first question to meet a failure
   prints the full warning, naming every part it could not read or change, followed by each error
@@ -207,6 +241,12 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   conversation, has `select: -1` in place of the number asked for.
 - A chart's aggregation that you change by hand within half a second of an answer that set it is
   put back to the answer's.
+- **Showing and hiding columns.** The change stays if the grid then refuses another part of the
+  same answer: the helper makes it before the grid applies the rest, and nothing undoes it. With a
+  controlled `columnVisibilityModel`, update it from `onColumnVisibilityModelChange`, or the grid
+  keeps your columns while the panel reports the answer applied. The assistant panel does not list
+  a change of columns: in 9.18.0 it lists only the parts of an answer the grid applies itself, so an
+  answer that only shows or hides columns has no list of changes.
 - The description can be incomplete in three cases: an active filter whose operator needs no value
   and is past the column's 64th operator is left out; an option whose label is over 255 characters
   is left out and still counts toward the 500; an aggregation function name over 64 characters is
@@ -232,7 +272,7 @@ Everything the package exports, and nothing else, is covered by the versioning r
 | `PromptResolverOptions` (type) | The options in the table above. |
 | `GridsayError` | The class every rejection is an instance of (see Errors). |
 | `CONNECTION_FAILED`, `INVALID_ANSWER`, `NOT_JSON`, `UNAUTHENTICATED_USER` | The sentences (typed as `string`). |
-| `CONNECTION_FAILED_CODE`, `INVALID_ANSWER_CODE`, `NOT_JSON_CODE`, `UNAUTHENTICATED_USER_CODE`, `UNEXPECTED_ERROR_CODE` | The codes. |
+| `CANNOT_APPLY_CODE`, `CONNECTION_FAILED_CODE`, `INVALID_ANSWER_CODE`, `NOT_JSON_CODE`, `UNAUTHENTICATED_USER_CODE`, `UNEXPECTED_ERROR_CODE` | The codes. |
 
 Entry points: `@gridsay/mui-x-data-grid` (ESM, with its type declarations) and
 `@gridsay/mui-x-data-grid/package.json` (the package's manifest, for tools that read it).

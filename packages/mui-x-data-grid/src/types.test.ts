@@ -96,6 +96,63 @@ const breaking = (api: Api, options: PromptResolverOptions, answer: PromptData) 
   return [pivot, answer, logic, depth, optionLabel];
 };
 
+// A stand-in for the grid typed by hand as 1.0.0's `GridApi`, without the members 1.1.0 reads to
+// show and hide columns: it still fits, with `strict` and with `exactOptionalPropertyTypes`.
+type RowId = string | number;
+type ValueOption = string | number | object;
+type GridApiAt100 = {
+  getAllColumns: () => {
+    field: string;
+    type?: string;
+    filterable?: boolean;
+    sortable?: boolean;
+    groupable?: boolean;
+    pivotable?: boolean;
+    aggregable?: boolean;
+    availableAggregationFunctions?: string[];
+    filterOperators?: readonly { value: string; requiresFilterValue?: boolean }[];
+    valueOptions?: ValueOption[] | ((params: { field: string }) => ValueOption[]);
+    getOptionValue?: (option: ValueOption) => unknown;
+    getOptionLabel?: (option: ValueOption) => string;
+  }[];
+  getSortedRowIds: () => RowId[];
+  getRowNode: (id: RowId) => { type: string } | null;
+  setRowSelectionModel: (
+    model: { type: 'include' | 'exclude'; ids: Set<RowId> },
+    reason?: 'singleRowSelection' | 'multipleRowsSelection',
+  ) => void;
+  setAggregationModel: (model: Record<string, string>) => void;
+  setPivotActive: (active: boolean | ((prev: boolean) => boolean)) => void;
+  subscribeEvent: (event: 'rowsSet' | 'aggregationModelChange', handler: () => void) => () => void;
+  rootElementRef: { readonly current: { readonly isConnected: boolean } | null };
+  state: {
+    filter: {
+      filteredRowsLookup: Record<RowId, false>;
+      filterModel: {
+        items: { id?: number | string; field: string; operator: string; value?: unknown }[];
+        logicOperator?: 'and' | 'or';
+      };
+    };
+    sorting: { sortModel: readonly { field: string; sort: 'asc' | 'desc' | null | undefined }[] };
+    rowGrouping: { model: string[] };
+    aggregation: { model: Record<string, string> };
+    pivoting: {
+      active: boolean;
+      model: {
+        columns: { field: string; sort?: 'asc' | 'desc'; hidden?: boolean }[];
+        rows: { field: string; hidden?: boolean }[];
+        values: { field: string; aggFunc: string; hidden?: boolean }[];
+      };
+    };
+    chartsIntegration: { activeChartId: string };
+    rows: { loading?: boolean };
+  };
+};
+const handWritten = (api: GridApiAt100): PromptResolverOptions => ({
+  url: '/r',
+  apiRef: { current: api },
+});
+
 // The sentences may be reworded in a minor: code holding one must accept other words. The codes
 // are the contract and keep their literal types.
 const reworded: [
@@ -118,8 +175,9 @@ test("the package's own types fit the grid's onPrompt and apiRef", () => {
     proRef,
     sameAsTheGrid,
     breaking,
+    handWritten,
     reworded,
     code,
     otherCode,
-  ]).toHaveLength(9);
+  ]).toHaveLength(10);
 });

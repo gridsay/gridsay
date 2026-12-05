@@ -9,14 +9,37 @@ const snapshotOf = (api: GridApi) => {
   const grid = new Grid(api, (failure) => {
     throw failure.error;
   });
-  return readSnapshot(grid, grid.columns(), grid.switches());
+  return readSnapshot(grid, grid.columns(), grid.switches()).snapshot;
 };
 
-test('an unrestricted grid with charts sends only its empty state', () => {
+test('an unrestricted grid with charts sends only its empty state, and that answers may hide columns', () => {
   const { api, grid } = fakeGrid();
   api.state.chartsIntegration.activeChartId = 'main';
   grid.columns = [column('name'), column('salary', { type: 'number' })];
-  expect(snapshotOf(api)).toEqual({ state: {} });
+  expect(snapshotOf(api)).toEqual({ accepts: ['hiddenColumns'], state: {} });
+});
+
+test('locked columns and the described columns hidden now, in column order', () => {
+  const { api, grid } = fakeGrid();
+  api.state.chartsIntegration.activeChartId = 'main';
+  grid.columns = [
+    column('__check__', { hideable: false }),
+    column('name', { hideable: true }),
+    column('salary'),
+    column('id', { hideable: false, sortable: false }),
+    column('email', { hideable: false }),
+  ];
+  // Model entries for the grid's own columns, and for columns it no longer has, stay out.
+  api.state.columns = {
+    columnVisibilityModel: { id: false, __check__: false, gone: false, name: true, salary: false },
+  };
+  const snapshot = snapshotOf(api);
+  expect(snapshot).toEqual({
+    accepts: ['hiddenColumns'],
+    columns: { id: { sortable: false, hideable: false }, email: { hideable: false } },
+    state: { hiddenColumns: ['salary', 'id'] },
+  });
+  expect(gridSnapshotSchema.safeParse(snapshot).success).toBe(true);
 });
 
 test('lists switched-off features', () => {

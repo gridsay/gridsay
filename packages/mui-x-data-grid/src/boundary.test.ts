@@ -12,7 +12,7 @@ const BOUND = 20_000;
 type Mode = 'missing' | 'throws' | 'throws later';
 /** `questions`: the questions (1-based) it applies to; left out, every question. */
 type Fault = { member: Member; mode: Mode; questions?: number[] };
-type Effect = 'pivotExit' | 'regroupSort' | 'select' | 'keepAggregation';
+type Effect = 'pivotExit' | 'regroupSort' | 'select' | 'keepAggregation' | 'hide';
 /** `pivot`: pivot mode on, a chart, grouping; `dataSource`: rows still loading. */
 type Kind = 'pivot' | 'dataSource';
 
@@ -25,6 +25,7 @@ const CONTAINERS = new Set([
   'state.pivoting',
   'state.chartsIntegration',
   'state.rows',
+  'state.columns',
 ]);
 const FUNCTIONS = new Set<Member>([
   'getAllColumns',
@@ -33,6 +34,7 @@ const FUNCTIONS = new Set<Member>([
   'setRowSelectionModel',
   'setAggregationModel',
   'setPivotActive',
+  'setColumnVisibilityModel',
   'subscribeEvent',
 ]);
 
@@ -66,7 +68,7 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
   const touched = new Set<string>();
   const unknown = new Set<string>();
   const uses = new Map<string, number>();
-  const effects = { pivotExit: 0, select: 0, keepAggregation: 0 };
+  const effects = { pivotExit: 0, select: 0, keepAggregation: 0, hide: 0 };
   const listeners = {
     rowsSet: new Set<() => void>(),
     aggregationModelChange: new Set<() => void>(),
@@ -107,6 +109,7 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
     pivoting: { active: false, model: { columns: [], rows: [], values: [] } },
     chartsIntegration: { activeChartId: '' },
     rows: { loading: false },
+    columns: { columnVisibilityModel: {} as Record<string, boolean> },
   };
   const reset = () => {
     question += 1;
@@ -114,6 +117,7 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
     state.chartsIntegration.activeChartId = kind === 'pivot' ? 'chart' : '';
     state.rows.loading = kind === 'dataSource';
     state.aggregation.model = {};
+    state.columns.columnVisibilityModel = {};
     for (const key of Object.keys(effects) as (keyof typeof effects)[]) effects[key] = 0;
   };
   reset();
@@ -125,6 +129,7 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
     disablePivoting: false,
     rowSelection: true,
     rowGroupingColumnMode: 'multiple',
+    disableColumnSelector: false,
     ...(kind === 'dataSource' ? { dataSource: {} } : {}),
   };
   const base: Record<string, unknown> = {
@@ -161,6 +166,10 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
       effects.pivotExit += 1;
       state.pivoting.active = active;
       setTimeout(() => emit('rowsSet'), 5);
+    },
+    setColumnVisibilityModel: (model: Record<string, boolean>) => {
+      effects.hide += 1;
+      state.columns.columnVisibilityModel = model;
     },
     subscribeEvent: (event: keyof typeof listeners, handler: () => void) => {
       listeners[event].add(handler);
@@ -271,6 +280,7 @@ const ANSWERS: Record<Kind, PromptData> = {
     grouping: [],
     pivoting: {},
     chart: null,
+    hiddenColumns: ['amount'],
   },
 };
 
@@ -305,37 +315,69 @@ async function run(kind: Kind, faults: Fault[] = [], count = 2) {
     pivotExit: grid.effects.pivotExit > 0,
     select: grid.effects.select > 0,
     keepAggregation: grid.effects.keepAggregation > 0,
+    hide: grid.effects.hide > 0,
     regroupSort: last?.answer?.sorting[0]?.column === '__row_group_by_columns_group_country__',
   };
   return { grid, warnings: warn.mock.calls, outcomes, done };
 }
 
 const ALL: Effect[] = ['regroupSort', 'select', 'keepAggregation'];
+/** Showing and hiding columns needs the settings and the view as the question saw them. */
+const SETTINGS: Effect[] = [...ALL, 'hide'];
 /** What must not happen once a member failed: the steps that depend on it. */
 const DEPENDENTS: Partial<Record<Member, Effect[]>> = {
-  privateApi: ALL,
-  'rootProps.disableColumnFilter': ALL,
-  'rootProps.disableColumnSorting': ALL,
-  'rootProps.disableRowGrouping': ALL,
-  'rootProps.disableAggregation': ALL,
-  'rootProps.disablePivoting': ALL,
-  'rootProps.rowSelection': ALL,
-  'rootProps.rowGroupingColumnMode': ALL,
-  'rootProps.dataSource': ALL,
-  'state.pivoting.active': [...ALL, 'pivotExit'],
+  privateApi: SETTINGS,
+  getAllColumns: ['hide'],
+  'rootProps.disableColumnFilter': SETTINGS,
+  'rootProps.disableColumnSorting': SETTINGS,
+  'rootProps.disableRowGrouping': SETTINGS,
+  'rootProps.disableAggregation': SETTINGS,
+  'rootProps.disablePivoting': SETTINGS,
+  'rootProps.rowSelection': SETTINGS,
+  'rootProps.rowGroupingColumnMode': SETTINGS,
+  'rootProps.dataSource': SETTINGS,
+  'rootProps.disableColumnSelector': ['hide'],
+  'state.filter.filterModel': ['hide'],
+  'state.sorting.sortModel': ['hide'],
+  'state.rowGrouping.model': ['hide'],
+  'state.pivoting.active': [...SETTINGS, 'pivotExit'],
+  'state.columns.columnVisibilityModel': ['hide'],
+  setColumnVisibilityModel: ['hide'],
   setPivotActive: ALL,
   subscribeEvent: [...ALL, 'pivotExit'],
   'state.rows.loading': ['select'],
   'state.filter.filteredRowsLookup': ['select'],
   getSortedRowIds: ['select'],
   getRowNode: ['select'],
-  rootElementRef: [...ALL, 'pivotExit'],
+  rootElementRef: [...SETTINGS, 'pivotExit'],
   'getRowNode().type': ['select'],
   setRowSelectionModel: ['select'],
   'state.chartsIntegration.activeChartId': ['keepAggregation'],
-  'state.aggregation.model': ['keepAggregation'],
+  'state.aggregation.model': ['keepAggregation', 'hide'],
   setAggregationModel: ['keepAggregation'],
 };
+
+/**
+ * Failures met while showing or hiding columns for an answer (the dataSource grid's hides one):
+ * the helper refuses that answer with cannot_apply rather than skip the step.
+ */
+const REFUSALS: [Member, Mode][] = [
+  ['setColumnVisibilityModel', 'throws'],
+  ['setColumnVisibilityModel', 'throws later'],
+  ['state.columns.columnVisibilityModel', 'throws later'],
+  ['state.pivoting.active', 'throws later'],
+];
+const refuses = (kind: Kind, member: Member, mode: Mode) =>
+  kind === 'dataSource' && REFUSALS.some(([m, d]) => m === member && d === mode);
+
+/** Every question settles with its answer, or, where `refused`, some with cannot_apply. */
+function expectSettled(outcomes: (Outcome | undefined)[], refused: boolean) {
+  for (const outcome of outcomes) {
+    if (refused && outcome?.error) expect(outcome.error).toMatchObject({ code: 'cannot_apply' });
+    else expect(outcome?.answer, String(outcome?.error)).toBeDefined();
+  }
+  if (refused) expect(outcomes.some((outcome) => outcome?.error)).toBe(true);
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -350,7 +392,7 @@ const controls = {} as Record<Kind, Set<string>>;
 describe('a grid with nothing wrong', () => {
   test.each([
     ['pivot', ['pivotExit', 'regroupSort', 'select', 'keepAggregation']],
-    ['dataSource', ['select']],
+    ['dataSource', ['select', 'hide']],
   ] as const)(
     '%s: every step runs, no warning, no member outside the list',
     async (kind, steps) => {
@@ -387,7 +429,7 @@ describe('every member of the grid, failing', () => {
       expect(warnings).toEqual([]);
       return;
     }
-    for (const outcome of outcomes) expect(outcome?.answer, String(outcome?.error)).toBeDefined();
+    expectSettled(outcomes, refuses(kind, member, mode));
     expect(warnings).toHaveLength(1);
     const [message, ...thrown] = warnings[0] ?? [];
     expect(String(message)).toContain(member);
@@ -423,7 +465,7 @@ describe('each part of the grid is reported once per resolver', () => {
         ],
         3,
       );
-      expect(outcomes.every((outcome) => outcome?.answer)).toBe(true);
+      expectSettled(outcomes, refuses(kind, member, 'throws'));
       // Question 1: the full warning. Question 2: one short line with its error. Question 3: nothing.
       expect(warnings).toHaveLength(2);
       expect(String(warnings[0]?.[0])).toContain(`(${OPENER})`);
@@ -562,7 +604,7 @@ describe('the sources', () => {
     );
     expect(sources.length).toBeGreaterThan(3);
     const direct =
-      /\bapi\s*\??\.|\.state\s*\??\.\s*(filter|sorting|rowGrouping|aggregation|pivoting|chartsIntegration|rows)\b|getAllColumns|getSortedRowIds|getRowNode|setRowSelectionModel|setAggregationModel|setPivotActive|subscribeEvent|rootProps|api_private/;
+      /\bapi\s*\??\.|\.state\s*\??\.\s*(filter|sorting|rowGrouping|aggregation|pivoting|chartsIntegration|rows|columns)\b|getAllColumns|getSortedRowIds|getRowNode|setRowSelectionModel|setAggregationModel|setPivotActive|setColumnVisibilityModel|subscribeEvent|rootProps|api_private/;
     for (const name of sources) {
       const code = readFileSync(new URL(name, dir), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, '')

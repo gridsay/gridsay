@@ -17,6 +17,8 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
     groups: Set<GridRowId>;
     selected?: GridRowId[];
     pivotChanges: boolean[];
+    /** Each model passed to `setColumnVisibilityModel`. */
+    visibilityChanges: Record<string, boolean>[];
     emitRowsSet: () => void;
     /** As when React unmounts the grid: its root leaves the document. */
     unmount: () => void;
@@ -27,6 +29,7 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
     ids: [],
     groups: new Set(),
     pivotChanges: [],
+    visibilityChanges: [],
     emitRowsSet: () => emit('rowsSet'),
     unmount: () => {
       api.rootElementRef = { current: null };
@@ -43,6 +46,7 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
       pivoting: { active: false, model: { columns: [], rows: [], values: [] } },
       chartsIntegration: { activeChartId: '' },
       rows: { loading: false },
+      columns: { columnVisibilityModel: {} },
     },
     getAllColumns: () => grid.columns,
     getSortedRowIds: () => grid.ids,
@@ -62,6 +66,10 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
       // The grid restores its rows on the next render.
       if (!active) setTimeout(grid.emitRowsSet, 5);
     },
+    setColumnVisibilityModel: (model) => {
+      grid.visibilityChanges.push(model);
+      api.state.columns = { columnVisibilityModel: model };
+    },
     subscribeEvent: (event, handler) => {
       listeners[event].add(handler);
       return () => listeners[event].delete(handler);
@@ -77,6 +85,7 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
     disablePivoting: false,
     rowSelection: true,
     rowGroupingColumnMode: 'single',
+    disableColumnSelector: false,
   };
   Object.defineProperty(api, Symbol('mui.api_private'), {
     value: { rootProps: { ...defaults, ...rootProps } },

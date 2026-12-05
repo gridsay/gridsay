@@ -16,6 +16,7 @@ export const MEMBERS = [
   'rootProps.rowSelection',
   'rootProps.rowGroupingColumnMode',
   'rootProps.dataSource',
+  'rootProps.disableColumnSelector',
   'state.filter.filterModel',
   'state.filter.filteredRowsLookup',
   'state.sorting.sortModel',
@@ -25,12 +26,14 @@ export const MEMBERS = [
   'state.pivoting.model',
   'state.chartsIntegration.activeChartId',
   'state.rows.loading',
+  'state.columns.columnVisibilityModel',
   'getSortedRowIds',
   'getRowNode',
   'getRowNode().type',
   'setRowSelectionModel',
   'setAggregationModel',
   'setPivotActive',
+  'setColumnVisibilityModel',
   'subscribeEvent',
   'rootElementRef',
   'unsubscribe',
@@ -61,6 +64,8 @@ export type Switches = {
   selection: boolean;
   multipleGroupingColumns: boolean;
   dataSource: boolean;
+  /** The column panel is on. False also when that cannot be read. */
+  columnSelector: boolean;
 };
 
 type RowId = string | number;
@@ -240,6 +245,12 @@ export class Grid {
     // Optional: absent means no data source.
     const dataSource = this.use('rootProps.dataSource', () => props.dataSource != null);
     if (!complete || !dataSource) return undefined;
+    // Read on its own: unreadable, it only keeps questions from showing and hiding columns.
+    const selector = this.use('rootProps.disableColumnSelector', () => {
+      const key = 'disableColumnSelector';
+      const value = key in props ? props[key] : fail(key);
+      return value === undefined || isBoolean(value) ? value !== true : fail(key);
+    });
     return {
       filtering: values.disableColumnFilter !== true,
       sorting: values.disableColumnSorting !== true,
@@ -249,6 +260,7 @@ export class Grid {
       selection: values.rowSelection === true,
       multipleGroupingColumns: values.rowGroupingColumnMode === 'multiple',
       dataSource: dataSource.value,
+      columnSelector: selector?.value === true,
     };
   }
 
@@ -320,6 +332,45 @@ export class Grid {
         })),
       };
     })?.value;
+  }
+
+  /** A copy of the column visibility model: field to boolean, where only `false` hides. */
+  visibilityModel(): Record<string, boolean> | undefined {
+    return this.use('state.columns.columnVisibilityModel', (api) => {
+      const model = record(api.state.columns?.columnVisibilityModel, 'columnVisibilityModel');
+      return Object.fromEntries(
+        Object.entries(model).map(([field, visible]) => [
+          field,
+          isBoolean(visible) ? visible : fail('a column visibility'),
+        ]),
+      );
+    })?.value;
+  }
+
+  canSetVisibility(): boolean {
+    return (
+      this.use('setColumnVisibilityModel', (api) =>
+        typeof api.setColumnVisibilityModel === 'function'
+          ? true
+          : fail('setColumnVisibilityModel'),
+      ) !== undefined
+    );
+  }
+
+  /** Replaces the column visibility model; when the grid does not take it, what was thrown. */
+  setVisibility(model: Record<string, boolean>): { thrown: unknown } | undefined {
+    let thrown: unknown;
+    const set = this.use('setColumnVisibilityModel', (api) => {
+      try {
+        return api.setColumnVisibilityModel
+          ? api.setColumnVisibilityModel(model)
+          : fail('setColumnVisibilityModel');
+      } catch (error) {
+        thrown = error;
+        throw error;
+      }
+    });
+    return set ? undefined : { thrown };
   }
 
   /** The active chart's id, `''` for none. */

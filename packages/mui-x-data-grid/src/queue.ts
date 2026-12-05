@@ -1,6 +1,6 @@
 import type { PromptData } from '@gridsay/core';
 import type { Grid } from './boundary';
-import { adapt, type GridApi } from './grid';
+import { adapt, type GridApi, type Visibility } from './grid';
 
 /**
  * The grid's `onPrompt`, declared here so a grid release cannot change it. A test checks it still
@@ -16,8 +16,15 @@ export type PromptResolver = (
 export type Sent = { response: PromptData; applied: Promise<void> };
 
 /** The answer for the grid, adapted when there is a grid to adapt it to. */
-export async function finish(grid: Grid | null, data: PromptData): Promise<Sent> {
-  return grid ? adapt(grid, data) : { response: data, applied: Promise.resolve() };
+export async function finish(
+  grid: Grid | null,
+  answer: PromptData,
+  visibility: Visibility | undefined,
+): Promise<Sent> {
+  if (grid) return adapt(grid, answer, visibility);
+  // Without a grid nothing was offered: a field only the helper applies is dropped.
+  const { hiddenColumns, ...response } = answer;
+  return { response, applied: Promise.resolve() };
 }
 
 type Send = (

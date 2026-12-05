@@ -8,7 +8,7 @@ import type {
 } from '@gridsay/core';
 import { isRecord } from '@gridsay/core/internal';
 import type { Grid, PivotModel, Switches } from './boundary';
-import { type Column, SINGLE_GROUPING_FIELD } from './grid';
+import { type Column, SINGLE_GROUPING_FIELD, type Visibility } from './grid';
 
 type Option = NonNullable<GridColumnLimits['options']>[number];
 type State = NonNullable<GridSnapshot['state']>;
@@ -25,9 +25,11 @@ const isGenerated = (field: string) =>
 type Operator = { value: unknown; requiresFilterValue: unknown };
 
 /** A column as copied, once, from the app's definition. */
-type Copied = { field: string; limits: GridColumnLimits; operators: Operator[] };
+type Copied = { field: string; limits: GridColumnLimits; operators: Operator[]; hideable: boolean };
 
 const OPTIONS = 500;
+/** The gateway's cap on the hidden columns a grid sends. */
+const HIDDEN = 500;
 const AGGREGATION_FUNCTIONS = 32;
 const OPERATORS = 64;
 
@@ -99,6 +101,8 @@ function copyColumn(grid: Grid, column: Column): Copied | undefined {
   for (const flag of ['filterable', 'sortable', 'groupable', 'pivotable', 'aggregable'] as const) {
     if (at(grid, column, flag) === false) limits[flag] = false;
   }
+  // Sent only when the question lets the answer show and hide columns.
+  const hideable = at(grid, column, 'hideable') !== false;
   const available = at(grid, column, 'availableAggregationFunctions');
   if (Array.isArray(available)) {
     limits.aggregationFunctions = firstOf(grid, available, AGGREGATION_FUNCTIONS).filter(
@@ -118,7 +122,7 @@ function copyColumn(grid: Grid, column: Column): Copied | undefined {
           }
         : { value: undefined, requiresFilterValue: undefined },
   );
-  return { field, limits, operators };
+  return { field, limits, operators, hideable };
 }
 
 /**
@@ -257,15 +261,29 @@ function switchedOff(on: Switches): GridFeature[] {
   return off;
 }
 
+/** The described columns hidden now, when the grid's model can be read and set; at most 500. */
+function readVisibility(grid: Grid, copied: Copied[]): Visibility | undefined {
+  const model = grid.visibilityModel();
+  if (!model || !grid.canSetVisibility()) return undefined;
+  const hidden = new Set(copied.filter((c) => model[c.field] === false).map((c) => c.field));
+  if (hidden.size > HIDDEN) return undefined;
+  return {
+    described: new Set(copied.map((c) => c.field)),
+    hideable: new Set(copied.filter((c) => c.hideable).map((c) => c.field)),
+    hidden,
+  };
+}
+
 /**
  * What the grid allows and shows, from its columns, leaving out everything at its default and
- * whatever of the grid's own state cannot be read.
+ * whatever of the grid's own state cannot be read. `visibility` is set when the request lets the
+ * answer show and hide columns.
  */
 export function readSnapshot(
   grid: Grid,
   allColumns: Column[],
   on: Switches | undefined,
-): GridSnapshot {
+): { snapshot: GridSnapshot; visibility: Visibility | undefined } {
   const disabled: GridFeature[] = [];
   // Settings the helper could not read are left out rather than guessed; the grid itself still
   // ignores the parts of an answer for features it has switched off, and a chart without one.
@@ -278,17 +296,26 @@ export function readSnapshot(
     const list = firstOf(grid, allColumns, Number.POSITIVE_INFINITY) as Column[];
     return list.flatMap((column) => copyColumn(grid, column) ?? []);
   });
-  const columns: NonNullable<GridSnapshot['columns']> = {};
-  for (const { field, limits } of copied) {
-    if (Object.keys(limits).length > 0) columns[field] = limits;
-  }
   const state = readState(grid, new Map(copied.map((c) => [c.field, c.operators])));
+  // Only with the view sent, out of pivot mode (the state has a pivot only then) and with the
+  // column panel on. Otherwise the request is exactly 1.0.0's.
+  const visibility =
+    state && !state.pivoting && on?.columnSelector ? readVisibility(grid, copied) : undefined;
+  const columns: NonNullable<GridSnapshot['columns']> = {};
+  for (const { field, limits, hideable } of copied) {
+    const entry = visibility && !hideable ? { ...limits, hideable: false } : limits;
+    if (Object.keys(entry).length > 0) columns[field] = entry;
+  }
 
   const snapshot: GridSnapshot = {};
+  if (visibility) snapshot.accepts = ['hiddenColumns'];
   if (disabled.length > 0) snapshot.disabled = disabled;
   if (Object.keys(columns).length > 0) snapshot.columns = columns;
   // Sent even when empty: the server takes it over the conversation's last answer. Left out only
   // when it cannot be read, so the server keeps the conversation's last answer instead.
-  if (state) snapshot.state = state;
-  return snapshot;
+  if (state) {
+    if (visibility?.hidden.size) state.hiddenColumns = [...visibility.hidden];
+    snapshot.state = state;
+  }
+  return { snapshot, visibility };
 }

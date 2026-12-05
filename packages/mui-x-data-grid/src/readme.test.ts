@@ -214,6 +214,21 @@ describe('what the README must say', () => {
     expect(text).not.toContain('treats every feature as switched on');
   });
 
+  test('showing and hiding columns: what it needs, the lock, and its limits', () => {
+    const text = squash(readme);
+    for (const sentence of [
+      'the column panel is on (`disableColumnSelector` is not set);',
+      'at most 500 columns are hidden.',
+      'Set `hideable: false` on a column',
+      'a column you show or hide by hand while the question is out stays as you left it',
+      'The change stays if the grid then refuses another part of the same answer',
+      'With a controlled `columnVisibilityModel`, update it from `onColumnVisibilityModelChange`',
+      'The assistant panel does not list a change of columns',
+    ]) {
+      expect(text).toContain(sentence);
+    }
+  });
+
   test('the versioning rule: codes are the contract, majors only for breaks', () => {
     const text = squash(readme);
     for (const sentence of [
