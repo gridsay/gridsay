@@ -94,7 +94,12 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 /** Mounts a grid, answers each question with its step, and gives what each request carried. */
-async function run(steps: typeof STEPS, initialState?: GridInitialState) {
+async function run(
+  steps: typeof STEPS,
+  initialState?: GridInitialState,
+  /** Done on the mounted grid before the first question; `render` renders it again. */
+  before?: (api: GridApiPremium, render: (rowHeight: number) => void) => Promise<void>,
+) {
   const bodies: Body[] = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
     // Anything else the page fetches (the grid's telemetry) is not an answer.
@@ -109,15 +114,29 @@ async function run(steps: typeof STEPS, initialState?: GridInitialState) {
   document.body.append(container);
   const root = createRoot(container);
   const onPrompt = createPromptResolver({ url: '/api', apiRef });
-  root.render(
-    h(
-      'div',
-      { style: { width: 900, height: 400 } },
-      h(DataGridPremium, { apiRef, rows, columns, aiAssistant: true, onPrompt, initialState }),
-    ),
-  );
+  const render = (rowHeight = 52) =>
+    root.render(
+      h(
+        'div',
+        { style: { width: 900, height: 400 } },
+        h(DataGridPremium, {
+          apiRef,
+          rows,
+          columns,
+          aiAssistant: true,
+          onPrompt,
+          initialState,
+          rowHeight,
+        }),
+      ),
+    );
+  render();
   await settle();
   const api = apiRef.current as GridApiPremium;
+  if (before) {
+    await before(api, render);
+    await settle();
+  }
   const applied: unknown[] = [];
   for (const [question] of steps) {
     const result = await api.aiAssistant.processPrompt(question);
@@ -183,5 +202,27 @@ test('a grid that starts in pivot mode: the first question already describes the
       ['amount', 'sum'],
       ['quantity', 'sum'],
     ],
+  });
+});
+
+test('a column the app adds during the pivot keeps its own limits in the next request', async () => {
+  const { bodies } = await run(STEPS.slice(1, 2), undefined, async (api, render) => {
+    api.setPivotModel({
+      rows: [{ field: 'country' }],
+      columns: [{ field: 'status', sort: 'asc' }],
+      values: [{ field: 'amount', aggFunc: 'sum' }],
+    });
+    api.setPivotActive(true);
+    await settle();
+    // Added while pivoting: the grid shows it, but does not keep it aside with the others.
+    api.updateColumns([
+      { field: 'added', type: 'number', sortable: false, groupable: false, aggregable: false },
+    ]);
+    render(40);
+  });
+  expect(bodies[0]?.grid?.state?.pivoting).toBeDefined();
+  expect(bodies[0]?.grid?.columns).toEqual({
+    ...LIMITS,
+    added: { sortable: false, groupable: false, aggregable: false },
   });
 });
