@@ -8,6 +8,6 @@
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
-  "ignore": ["@gridsay/ag-grid", "@gridsay/mui-x-data-grid"],
+  "ignore": ["@gridsay/ag-grid"],
   "privatePackages": { "version": false, "tag": false }
 }
