@@ -807,16 +807,26 @@ describe('showing and hiding columns', () => {
       },
       ...options,
     });
+  type TableOptions = Partial<Parameters<typeof constructTable<typeof features, Row>>[0]>;
   /** Column visibility held outside the table, like React state: a change shows a render later. */
   function heldOutside(
     initial: ColumnVisibilityState,
-    keep = (next: ColumnVisibilityState) => next,
+    {
+      keep = (next: ColumnVisibilityState) => next,
+      first = () => {},
+      ...options
+    }: TableOptions & {
+      keep?: (next: ColumnVisibilityState) => ColumnVisibilityState;
+      first?: () => void;
+    } = {},
   ) {
     let columnVisibility = initial;
     const table: ReturnType<typeof tableOf> = tableOf({
+      ...options,
       state: { columnVisibility },
       onColumnVisibilityChange: (updater) => {
         setTimeout(() => {
+          first();
           columnVisibility = keep(functionalUpdate(updater, columnVisibility));
           table.setOptions((prev) => ({ ...prev, state: { ...prev.state, columnVisibility } }));
         }, 20);
@@ -935,8 +945,9 @@ describe('showing and hiding columns', () => {
 
   test('an owner that keeps the map in its own order, with explicit true, takes the answer and the undo', async () => {
     const ids = ['name', 'category', 'price', 'brand', 'inStock', 'actions'].sort();
-    const table = heldOutside({ name: false, brand: false }, (next) =>
-      Object.fromEntries(ids.map((id) => [id, next[id] ?? true])),
+    const table = heldOutside(
+      { name: false, brand: false },
+      { keep: (next) => Object.fromEntries(ids.map((id) => [id, next[id] ?? true])) },
     );
     replyWith(answer({ hiddenColumns: ['name', 'price'] }));
     const { ask, undo } = setup(ON, table);
@@ -1063,6 +1074,16 @@ describe('showing and hiding columns', () => {
     expect(hiddenIn(table)).toEqual(['actions', 'brand', 'category', 'name', 'price']);
   });
 
+  test("an answer that groups by a column and shows it, under 'remove' grouping, is not applied", async () => {
+    const table = tableOf({ groupedColumnMode: 'remove' });
+    replyWith(answer({ grouping: [{ column: 'brand' }], hiddenColumns: ['name'] }));
+    expect(await rejection(setup(ON, table).ask('group by brand, show it'))).toMatchObject({
+      detail: 'state: the table did not show the answer within 1 second',
+    });
+    expect(table.store.get().grouping).toEqual([]);
+    expect(hiddenIn(table)).toEqual(['actions', 'brand', 'name']);
+  });
+
   test('a column that grouping takes out of the table is not described, nor changed', async () => {
     const table = tableOf({
       groupedColumnMode: 'remove',
@@ -1168,6 +1189,213 @@ describe('showing and hiding columns', () => {
     });
     await wait();
     expect(visibilityOf(table)).toEqual(before);
+  });
+  test('a column a sort callback locks after the check is left as it is, and the answer is refused', async () => {
+    let sorting: SortingState = [];
+    const table: ReturnType<typeof tableOf> = tableOf({
+      state: { sorting },
+      onSortingChange: (updater) => {
+        sorting = functionalUpdate(updater, sorting);
+        // The app locks every column once the table is sorted.
+        table.setOptions((prev) => ({
+          ...prev,
+          enableHiding: false,
+          state: { ...prev.state, sorting },
+        }));
+      },
+    });
+    replyWith(
+      answer({ hiddenColumns: ['name'], sorting: [{ column: 'price', direction: 'asc' }] }),
+    );
+    expect(await rejection(setup(ON, table).ask('show all, cheapest first'))).toMatchObject({
+      code: CANNOT_APPLY_CODE,
+      detail: 'state: the table did not show the answer within 1 second',
+    });
+    expect(hiddenIn(table)).toEqual(['actions', 'brand', 'name']);
+    expect(table.store.get().sorting).toEqual([]);
+  });
+
+  test('a column locked before a late owner takes the change is left as it is, and the answer is refused', async () => {
+    const table: ReturnType<typeof tableOf> = heldOutside(
+      { name: false, brand: false },
+      { first: () => table.setOptions((prev) => ({ ...prev, enableHiding: false })) },
+    );
+    replyWith(
+      answer({ hiddenColumns: ['name'], sorting: [{ column: 'price', direction: 'asc' }] }),
+    );
+    expect(await rejection(setup(ON, table).ask('show all, cheapest first'))).toMatchObject({
+      detail: 'state: the table did not show the answer within 1 second',
+    });
+    expect(hiddenIn(table)).toEqual(['brand', 'name']);
+    expect(table.store.get().sorting).toEqual([]);
+  });
+
+  test('hides every column the answer hides, one the user showed again meanwhile too', async () => {
+    const late = held();
+    reply = () => late.response;
+    const table = heldOutside({ name: false, brand: false });
+    const asked = setup(ON, table).ask('hide price and category');
+    await wait();
+    table.getColumn('price')?.toggleVisibility(false);
+    await wait(40);
+    // Still on its way to the table when the answer comes.
+    table.getColumn('price')?.toggleVisibility(true);
+    late.send(
+      json({ ok: true, data: answer({ hiddenColumns: ['name', 'brand', 'price', 'category'] }) }),
+    );
+    await asked;
+    await wait(60);
+    expect(hiddenIn(table)).toEqual(['brand', 'category', 'name', 'price']);
+  });
+
+  test('undo keeps a column the user hid just before the answer reached the table', async () => {
+    const late = held();
+    reply = () => late.response;
+    const table = heldOutside({ name: false, brand: false });
+    const { ask, undo } = setup(ON, table);
+    const asked = ask('hide price, dearest first');
+    await wait();
+    table.getColumn('category')?.toggleVisibility(false);
+    table.getColumn('price')?.toggleVisibility(false);
+    const data = answer({
+      hiddenColumns: ['name', 'brand', 'price'],
+      sorting: [{ column: 'price', direction: 'desc' }],
+    });
+    late.send(json({ ok: true, data }));
+    await asked;
+    expect(undo()).toBe(true);
+    await wait(60);
+    expect(table.store.get().sorting).toEqual([]);
+    expect(hiddenIn(table)).toEqual(['brand', 'category', 'name', 'price']);
+  });
+
+  test('a rollback keeps a column the user hid just before the answer reached the table', async () => {
+    const late = held();
+    reply = () => late.response;
+    const table = heldOutside(
+      { name: false, brand: false },
+      {
+        onRowSelectionChange: () => {
+          throw new Error('mine');
+        },
+      },
+    );
+    const asked = rejection(setup(ON, table).ask('hide price, the cheapest'));
+    await wait();
+    table.getColumn('category')?.toggleVisibility(false);
+    const data = answer({
+      hiddenColumns: ['name', 'brand', 'price'],
+      sorting: [{ column: 'price', direction: 'asc' }],
+      select: 1,
+    });
+    late.send(json({ ok: true, data }));
+    expect(await asked).toMatchObject({ detail: 'state: the table threw on the answer' });
+    await wait(60);
+    expect(hiddenIn(table)).toEqual(['brand', 'category', 'name']);
+    expect(table.store.get().sorting).toEqual([]);
+  });
+
+  test('undo tries every setter, throws the first error and can be tried again', async () => {
+    let failing = false;
+    const table: ReturnType<typeof tableOf> = tableOf({
+      onSortingChange: (updater) => {
+        if (failing) throw new Error('mine');
+        table.baseAtoms.sorting.set((old) => functionalUpdate(updater, old));
+      },
+    });
+    replyWith(
+      answer({
+        hiddenColumns: ['name', 'brand', 'price'],
+        sorting: [{ column: 'price', direction: 'asc' }],
+      }),
+    );
+    const assistant = createTableAssistant(table, { url: '/x', ...ON });
+    await assistant.ask('hide price, cheapest first');
+    failing = true;
+    expect(() => assistant.undo()).toThrow('mine');
+    expect(hiddenIn(table)).toEqual(['actions', 'brand', 'name']);
+    expect(assistant.canUndo).toBe(true);
+    failing = false;
+    expect(assistant.undo()).toBe(true);
+    await wait();
+    expect(table.store.get().sorting).toEqual([]);
+  });
+
+  test('a reset from one of undo’s setters stops the others', async () => {
+    let assistant: TableAssistant | undefined;
+    let resetting = false;
+    const table: ReturnType<typeof tableOf> = tableOf({
+      onSortingChange: (updater) => {
+        if (resetting) assistant?.reset();
+        table.baseAtoms.sorting.set((old) => functionalUpdate(updater, old));
+      },
+    });
+    replyWith(
+      answer({
+        hiddenColumns: ['name', 'brand', 'price'],
+        sorting: [{ column: 'price', direction: 'asc' }],
+      }),
+    );
+    assistant = createTableAssistant(table, { url: '/x', ...ON });
+    await assistant.ask('hide price, cheapest first');
+    resetting = true;
+    assistant.undo();
+    await wait();
+    expect(hiddenIn(table)).toEqual(['actions', 'brand', 'name', 'price']);
+  });
+});
+
+describe('putting the page and the open groups back', () => {
+  /** The table of the undo test above, its paging owned outside so that a test can make it throw. */
+  function pagedTable(onPage: () => void) {
+    const table: ReturnType<typeof makeTable> = makeTable(DATA, COLUMNS, {
+      initialState: {
+        pagination: { pageIndex: 1, pageSize: 1 },
+        grouping: ['brand'],
+        sorting: [{ id: 'name', desc: false }],
+      },
+      onPaginationChange: (updater) => {
+        onPage();
+        table.baseAtoms.pagination.set((old) => functionalUpdate(updater, old));
+      },
+    });
+    table.getRowModel();
+    table.setExpanded({ 'brand:Acme': true });
+    return table;
+  }
+
+  test('a page setter that throws does not keep the open groups from coming back', async () => {
+    let failing = false;
+    const table = pagedTable(() => {
+      if (failing) throw new Error('mine');
+    });
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'desc' }] }));
+    const { ask, undo } = setup({}, table);
+    await ask('dearest');
+    table.getRowModel();
+    await wait();
+    expect(table.atoms.expanded.get()).toEqual({});
+    failing = true;
+    expect(undo()).toBe(true);
+    await wait();
+    expect(table.atoms.expanded.get()).toEqual({ 'brand:Acme': true });
+  });
+
+  test('a reset from the page setter keeps the open groups from being written', async () => {
+    let assistant: TableAssistant | undefined;
+    let resetting = false;
+    const table = pagedTable(() => {
+      if (resetting) assistant?.reset();
+    });
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'desc' }] }));
+    assistant = createTableAssistant(table, { url: '/api/prompt' });
+    await assistant.ask('dearest');
+    table.getRowModel();
+    await wait();
+    resetting = true;
+    expect(assistant.undo()).toBe(true);
+    await wait();
+    expect(table.atoms.expanded.get()).toEqual({});
   });
 });
 

@@ -59,12 +59,14 @@ export type TableAssistantOptions = RequestOptions & {
 export type TableAssistant = {
   /**
    * Answers the question on the table. Rejects with a `GridsayError`; an answer the table cannot
-   * take is not applied, or is taken back. After `reset()`, a part already applied stays.
+   * take is not applied, or is taken back. After `reset()`, a part already applied stays, and so
+   * does a part whose setter throws while it is taken back.
    */
   ask: (question: string) => Promise<void>;
   /**
    * Puts back what the last answer changed, leaving the rest of the table as it is now.
-   * Returns false, doing nothing, when there is nothing to undo or a question is pending.
+   * Returns false, doing nothing, when there is nothing to undo or a question is pending. Throws
+   * the first error a setter threw, after the others ran; the undo can then be tried again.
    */
   undo: () => boolean;
   /**
@@ -145,12 +147,10 @@ type Visibility = Readonly<Record<string, boolean>>;
 type VisibilityChange = NonNullable<TableSlices['visibilityChange']>;
 
 /**
- * The columns the answer hid or showed, against the hidden ones the question sent, that the table
- * does not already show that way; undefined when there are none. Each must still be a column that
- * can hide now, or nothing is written.
+ * The columns the answer hid or showed, against the hidden ones the question sent; undefined when
+ * there are none. Each must still be a column that can hide now, or nothing is written.
  */
 function visibility(
-  table: AssistantTable,
   hidden: readonly string[],
   { columns, grid }: Sent,
   live: ReadonlyMap<string, ColumnInfo>,
@@ -173,18 +173,38 @@ function visibility(
     if (!hideable || !column.hideable)
       cannotApply(`hiddenColumns: column ${name} cannot be ${verb}`);
   }
-  const map: Visibility = table.store.get().columnVisibility ?? {};
-  const hide = changed.filter(({ id }) => now.has(id) && map[id] !== false).map(({ id }) => id);
-  const show = changed.filter(({ id }) => !now.has(id) && map[id] === false).map(({ id }) => id);
-  return hide.length + show.length > 0 ? { hide, show } : undefined;
+  if (changed.length === 0) return undefined;
+  return {
+    hide: changed.filter(({ id }) => now.has(id)).map(({ id }) => id),
+    show: changed.filter(({ id }) => was.has(id)).map(({ id }) => id),
+  };
 }
 
-/** `previous` with the change made: hidden is `false`, shown is no entry, any id an own key. */
-function withChange(previous: Visibility, { hide, show }: VisibilityChange) {
-  const shown = new Set(show);
+/**
+ * `previous`, the map the owner holds when it runs the update, with the change made: hidden is
+ * `false`, shown is no entry, any id an own key. A column that can no longer hide stays as it is,
+ * so the answer does not settle and is refused. When the hidden columns change, `previous` is what
+ * a rollback and undo put back; a replayed update records it again.
+ */
+function changeOn(
+  table: AssistantTable,
+  previous: Record<string, boolean>,
+  { hide, show }: VisibilityChange,
+  before?: TableSlices,
+): Record<string, boolean> {
+  const can = new Set(
+    table
+      .getAllLeafColumns()
+      .filter((column) => column.getCanHide?.())
+      .map((column) => column.id),
+  );
+  const shown = new Set(show.filter((id) => can.has(id)));
   const entries = Object.entries(previous).filter(([id]) => !shown.has(id));
-  for (const id of hide) entries.push([id, false]);
-  return Object.fromEntries(entries);
+  for (const id of hide) if (can.has(id)) entries.push([id, false]);
+  const next = Object.fromEntries(entries);
+  const changes = !sameHidden(next, previous);
+  if (before) before.columnVisibility = changes ? previous : undefined;
+  return changes ? next : previous;
 }
 
 const hiddenIn = (map: Visibility) => Object.keys(map).filter((id) => map[id] === false);
@@ -248,7 +268,7 @@ function plan(table: AssistantTable, data: PromptData, sent: Sent): TableSlices 
   if (on.grouping) next.grouping = data.grouping.map((group) => group.column);
 
   if (data.hiddenColumns !== undefined) {
-    const change = visibility(table, data.hiddenColumns, sent, columns);
+    const change = visibility(data.hiddenColumns, sent, columns);
     if (change) next.visibilityChange = change;
   }
 
@@ -260,7 +280,22 @@ function plan(table: AssistantTable, data: PromptData, sent: Sent): TableSlices 
 type Run = (set: () => void) => void;
 const call: Run = (set) => set();
 
-function write(table: AssistantTable, slices: TableSlices, run: Run = call) {
+/** Runs each setter on its own and none after a reset; `failures` keeps what they threw, in order. */
+function guarded(live: () => boolean) {
+  const failures: unknown[] = [];
+  const run: Run = (set) => {
+    if (!live()) return;
+    try {
+      set();
+    } catch (error) {
+      failures.push(error);
+    }
+  };
+  return { run, failures };
+}
+
+/** Writes `slices`; the visibility change records in `before` what it replaced. */
+function write(table: AssistantTable, slices: TableSlices, run: Run = call, before?: TableSlices) {
   const { columnFilters, sorting, grouping, rowSelection, columnVisibility, visibilityChange } =
     slices;
   if (columnFilters) run(() => table.setColumnFilters?.([...columnFilters]));
@@ -271,7 +306,11 @@ function write(table: AssistantTable, slices: TableSlices, run: Run = call) {
   if (columnVisibility) run(() => table.setColumnVisibility?.(() => ({ ...columnVisibility })));
   // Made on the map the owner holds when it applies it, so a change queued before it stays.
   if (visibilityChange) {
-    run(() => table.setColumnVisibility?.((previous) => withChange(previous, visibilityChange)));
+    run(() =>
+      table.setColumnVisibility?.((previous) =>
+        changeOn(table, previous, visibilityChange, before),
+      ),
+    );
   }
 }
 
@@ -284,7 +323,6 @@ function pick(table: AssistantTable, keys: TableSlices): TableSlices {
   if (keys.sorting) before.sorting = state.sorting ?? [];
   if (keys.grouping) before.grouping = state.grouping ?? [];
   if (keys.rowSelection) before.rowSelection = state.rowSelection ?? {};
-  if (keys.visibilityChange) before.columnVisibility = state.columnVisibility ?? {};
   if (state.pagination) before.pagination = state.pagination;
   if (state.expanded !== undefined) before.expanded = state.expanded;
   return before;
@@ -316,27 +354,24 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 /**
  * Puts `before` back. A change to filters, sorting or grouping sends the table to its first page
  * and folds its rows once its row models recompute, so the page and the expanded rows go back after.
- * Stops at the first wait after which `live` is false (a reset).
+ * Each setter runs on its own, so one that throws does not keep the others from putting their part
+ * back; none runs once `live` is false (a reset).
  */
 async function restore(table: AssistantTable, before: TableSlices, live: () => boolean) {
   if (!live()) return;
-  // Each setter on its own: one that throws does not keep the others from putting their part back.
-  write(table, before, (set) => {
-    if (!live()) return;
-    try {
-      set();
-    } catch {}
-  });
+  const { run } = guarded(live);
+  write(table, before, run);
   try {
     await settle(table, before);
   } catch {}
   if (!live()) return;
   table.getRowModel();
   await tick();
-  if (!live()) return;
-  if (before.pagination) table.setPagination?.({ ...before.pagination });
-  const { expanded } = before;
-  if (expanded !== undefined) table.setExpanded?.(expanded === true ? true : { ...expanded });
+  const { pagination, expanded } = before;
+  if (pagination) run(() => table.setPagination?.({ ...pagination }));
+  if (expanded !== undefined) {
+    run(() => table.setExpanded?.(expanded === true ? true : { ...expanded }));
+  }
 }
 
 /** The first `count` data rows in the order shown, inside groups too, as the grid selects them. */
@@ -375,7 +410,7 @@ async function apply(
     if (live()) set();
   };
   try {
-    write(table, next, unlessReset);
+    write(table, next, unlessReset, before);
     await settle(table, next);
     if (data.select > 0 && live()) {
       const selected = { rowSelection: firstRows(table, data.select) };
@@ -499,13 +534,15 @@ export function createTableAssistant(
       // While a question is pending, its answer would land on top of what undo puts back.
       if (!last || pending > 0) return false;
       const before = last;
-      last = undefined;
-      write(table, before);
       const own = generation;
+      const live = () => own === generation;
+      const { run, failures } = guarded(live);
+      write(table, before, run);
+      // The other setters have run; this undo stays to be tried again.
+      if (failures.length > 0) throw failures[0];
+      last = undefined;
       // The page and the expanded rows follow; a question asked meanwhile waits for them.
-      queue = queue
-        .then(() => restore(table, before, () => own === generation))
-        .catch(() => undefined);
+      queue = queue.then(() => restore(table, before, live)).catch(() => undefined);
       return true;
     },
     reset() {
