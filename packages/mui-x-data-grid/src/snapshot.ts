@@ -30,22 +30,22 @@ type Copied = { field: string; type: unknown; limits: GridColumnLimits; operator
 /** A column as showing and hiding columns needs it; `hideable` undefined when unreadable. */
 type Live = { field: string; control: boolean; hideable: boolean | undefined };
 
-/** The grid's own columns, by their fields in the tested release. */
+/** The grid's own columns, by their fields in the tested release; grouping columns by prefix. */
 const OWN_COLUMNS = new Set([
   '__check__',
   '__detail_panel_toggle__',
   '__reorder__',
   '__tree_data_group__',
   '__formula_row_number__',
-  SINGLE_GROUPING_FIELD,
 ]);
+const GROUPING_PREFIX = '__row_group_by_columns_group';
 /**
  * A column no question shows or hides: the grid's own, its pivot value columns, one too long to
  * send, and `__proto__`, which no model can hold as a column.
  */
 const isControl = (field: string) =>
   OWN_COLUMNS.has(field) ||
-  /^__row_group_by_columns_group_.+__$/.test(field) ||
+  field.startsWith(GROUPING_PREFIX) ||
   field.includes(PIVOT_SEPARATOR) ||
   field.length > 255 ||
   field === '__proto__';

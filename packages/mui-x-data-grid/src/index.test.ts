@@ -1,6 +1,7 @@
 /// <reference types="node" />
 
 import { getHeapSnapshot } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import type { PromptData, PromptRequest } from '@gridsay/core';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { gate } from './boundary';
@@ -500,6 +501,9 @@ describe('showing and hiding columns', () => {
     grid.api.state.columns = { columnVisibilityModel: model };
     return grid;
   };
+  /** `model` with `field: false` as an own property that `Object.keys` does not list. */
+  const unlisted = (model: Record<string, boolean>, field: string) =>
+    Object.defineProperty({ ...model }, field, { value: false, enumerable: false });
   /** As MUI builds it: every column, the checkbox column included. */
   const entries = (...fields: string[]) =>
     JSON.stringify(['__check__', ...fields].map((field) => ({ field })));
@@ -574,6 +578,12 @@ describe('showing and hiding columns', () => {
       entries('name', 'email', 'salary', 'region', '__cost__'),
       '{"accepts":["hiddenColumns"],"columns":{"email":{"sortable":false,"hideable":false}},"state":{"hiddenColumns":["salary","__cost__"]}}',
     ],
+    [
+      "a column named with the prefix of the grid's grouping columns",
+      (grid) => grid.grid.columns.push(column('__row_group_by_columns_groupBudget')),
+      entries('name', 'email', 'salary', 'region', '__row_group_by_columns_groupBudget'),
+      '{"accepts":["hiddenColumns"],"columns":{"email":{"sortable":false,"hideable":false}},"state":{"hiddenColumns":["salary"]}}',
+    ],
   ])(
     'hidden, %s: in the hidden columns only when the context lists it as a data column',
     async (_, add, context, grid) => {
@@ -584,6 +594,7 @@ describe('showing and hiding columns', () => {
         late: false,
         year: false,
         __cost__: false,
+        __row_group_by_columns_groupBudget: false,
       });
       add(fixture);
       await ask(fixture.api, undefined, {}, ON, context);
@@ -633,6 +644,14 @@ describe('showing and hiding columns', () => {
       },
     ],
     ['a Map for a model', { columns: { columnVisibilityModel: new Map([['salary', false]]) } }],
+    [
+      'a model with a hidden column it does not list',
+      { columns: { columnVisibilityModel: unlisted({ salary: false }, 'email') } },
+    ],
+    [
+      'a model with a symbol key',
+      { columns: { columnVisibilityModel: { salary: false, [Symbol('note')]: false } } },
+    ],
     ['a Date for a model', { columns: { columnVisibilityModel: new Date() } }],
     [
       '500 hidden data columns and the hidden checkbox column',
@@ -656,6 +675,38 @@ describe('showing and hiding columns', () => {
     else Object.assign(grid.api.state, change);
     await ask(grid.api, ['name']);
     expect(sent[0]?.init.body).toBe(V1);
+  });
+
+  test('a plain model made in another realm: offered', async () => {
+    mockFetch();
+    const { api } = visibilityGrid(runInNewContext('({ salary: false })'));
+    await ask(api);
+    expect(sent[0]?.init.body).toBe(OFFERED);
+  });
+
+  test('a features flag that throws when read: the request is 1.0.0’s, description included', async () => {
+    mockFetch();
+    const features = {
+      get columnVisibility(): boolean {
+        throw new Error('not ready');
+      },
+    };
+    await ask(visibilityGrid().api, ['name'], {}, { features });
+    expect(sent[0]?.init.body).toBe(V1);
+  });
+
+  test('a model that cannot be copied whole when the answer comes: cannot_apply before any write', async () => {
+    mockFetch();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fixture = visibilityGrid({ salary: false });
+    reply = () => {
+      // The locked email column, hidden by a property the model does not list.
+      fixture.api.state.columns = { columnVisibilityModel: unlisted({ salary: false }, 'email') };
+      return json({ ok: true, data: answer({ hiddenColumns: ['salary', 'region'] }) });
+    };
+    const onPrompt = resolver({ apiRef: { current: fixture.api }, ...ON });
+    await expect(onPrompt('q', CONTEXT)).rejects.toMatchObject({ code: 'cannot_apply' });
+    expect(fixture.grid.visibilityChanges).toEqual([]);
   });
 
   test.each<[string, (grid: ReturnType<typeof visibilityGrid>) => void]>([

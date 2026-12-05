@@ -77,6 +77,15 @@ function hold(member: string, error: unknown): Held {
 const thrownOf = (held: Held): unknown => held.error?.deref() ?? held.text;
 
 /** These options admit an explicit `undefined`; core's, as published, do not: such entries go. */
+/** Off when the flag cannot be read: the request is then what 1.0.0 sends. */
+function columnVisibilityOn(options: PromptResolverOptions): boolean {
+  try {
+    return options.features?.columnVisibility === true;
+  } catch {
+    return false;
+  }
+}
+
 function requestOptionsOf(options: PromptResolverOptions): RequestOptions {
   const result: RequestOptions = {};
   for (const [key, value] of Object.entries(options)) {
@@ -159,13 +168,13 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     const body: PromptRequest = { context: boundedContext(context), query, options: promptOptions };
     if (conversationId !== undefined) body.conversationId = conversationId;
     let visibility: Visibility | undefined;
+    // The context the request posts, only when showing and hiding columns is switched on.
+    const offer = columnVisibilityOn(options) ? body.context : undefined;
     // Only while the grid is in the document; found detached at any access, the description is
     // dropped and the question goes out as from the grid's own resolver.
     if (grid?.connected()) {
       try {
         const columns = grid.columns();
-        // The context the request posts, only when showing and hiding columns is switched on.
-        const offer = options.features?.columnVisibility === true ? body.context : undefined;
         const described = readSnapshot(grid, columns, grid.switches(), offer);
         // Checked once more after the last read: a grid that left during it is not described.
         if (!grid.detached && grid.connected()) {

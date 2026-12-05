@@ -160,6 +160,19 @@ const handWrittenWithColumns = (api: GridApiAt100WithColumns): PromptResolverOpt
   url: '/r',
   apiRef: { current: api },
 });
+// Stand-ins with members 1.0.0 never read that may be `undefined`: they still fit with
+// `exactOptionalPropertyTypes`.
+type ColumnAt100 = ReturnType<GridApiAt100['getAllColumns']>[number];
+type GridApiAt100WithHideable = Omit<GridApiAt100, 'getAllColumns'> & {
+  getAllColumns: () => (ColumnAt100 & { hideable: boolean | undefined })[];
+};
+const handWrittenWithHideable = (api: GridApiAt100WithHideable): PromptResolverOptions => ({
+  url: '/r',
+  apiRef: { current: api },
+});
+const handWrittenWithoutSetter = (
+  api: GridApiAt100 & { setColumnVisibilityModel: undefined },
+): PromptResolverOptions => ({ url: '/r', apiRef: { current: api } });
 
 // The sentences may be reworded in a minor: code holding one must accept other words. The codes
 // are the contract and keep their literal types.
@@ -185,8 +198,10 @@ test("the package's own types fit the grid's onPrompt and apiRef", () => {
     breaking,
     handWritten,
     handWrittenWithColumns,
+    handWrittenWithHideable,
+    handWrittenWithoutSetter,
     reworded,
     code,
     otherCode,
-  ]).toHaveLength(11);
+  ]).toHaveLength(13);
 });

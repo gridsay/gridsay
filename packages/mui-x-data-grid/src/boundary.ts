@@ -96,11 +96,16 @@ const optional = <T>(value: unknown, check: (v: unknown) => v is T, what: string
 const isDirection = (value: unknown): value is 'asc' | 'desc' =>
   value === 'asc' || value === 'desc';
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
-/** An object made as `{}` makes it: not a Map, a Date, an array or any other class. */
+/**
+ * An object made as `{}` makes it, in this realm or another: not a Map, a Date, an array or any
+ * other class. Every own key is one `Object.entries` gives, so a copy leaves nothing out.
+ */
 const plain = (value: unknown, what: string) => {
   const object = record(value, what);
   const prototype: unknown = Object.getPrototypeOf(object);
-  return prototype === Object.prototype || prototype === null ? object : fail(what);
+  const made = prototype === null || Object.getPrototypeOf(prototype) === null;
+  const whole = Reflect.ownKeys(object).length === Object.keys(object).length;
+  return made && whole ? object : fail(what);
 };
 
 /**

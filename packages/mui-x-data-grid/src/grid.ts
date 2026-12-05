@@ -47,7 +47,7 @@ export type Column = {
   groupable?: boolean;
   pivotable?: boolean;
   aggregable?: boolean;
-  hideable?: boolean;
+  hideable?: boolean | undefined;
   availableAggregationFunctions?: string[];
   filterOperators?: readonly { value: string; requiresFilterValue?: boolean }[];
   valueOptions?: ValueOption[] | ((params: { field: string }) => ValueOption[]);
@@ -68,7 +68,7 @@ export type GridApi = {
   setPivotActive: (active: boolean | ((prev: boolean) => boolean)) => void;
   // Optional, as are `state.columns` and `Column.hideable`, so a stand-in written for 1.0.0 still
   // fits; without them, no question shows or hides columns.
-  setColumnVisibilityModel?: (model: Record<string, boolean>) => void;
+  setColumnVisibilityModel?: ((model: Record<string, boolean>) => void) | undefined;
   subscribeEvent: (event: 'rowsSet' | 'aggregationModelChange', handler: () => void) => () => void;
   rootElementRef: { readonly current: { readonly isConnected: boolean } | null };
   state: {
