@@ -575,7 +575,9 @@ describe('what the README says about the table', () => {
     );
     expect(text).toContain(`- **Hidden columns** are off unless you switch them on: \`${on}\``);
     expect(text).toContain('A column with `enableHiding: false` stays shown or hidden as it is');
-    expect(text).toContain('"Show all columns" shows every column that can hide');
+    expect(text).toContain(
+      '"Show all columns" shows every column the assistant sees that can hide',
+    );
     expect(text).not.toMatch(/automatic/i);
 
     const without = network();
