@@ -121,6 +121,24 @@ type PivotSources = { limits: ReturnType<Grid['pivotSourceLimits']> };
 const overridden = (flag: string): flag is 'groupable' | 'aggregable' =>
   flag === 'groupable' || flag === 'aggregable';
 
+/**
+ * One of a column's flags. While pivoting, `groupable` and `aggregable` are as the grid kept them
+ * aside; a column it did not keep (one added during the pivot) gives its own, and nothing is read
+ * when what it kept cannot be.
+ */
+function limitOf(
+  grid: Grid,
+  column: Column,
+  field: string,
+  flag: 'filterable' | 'sortable' | 'groupable' | 'pivotable' | 'aggregable',
+  pivot: PivotSources | undefined,
+): unknown {
+  if (!pivot || !overridden(flag)) return at(grid, column, flag);
+  if (!pivot.limits) return undefined;
+  const kept = pivot.limits.get(field);
+  return kept ? kept[flag] : at(grid, column, flag);
+}
+
 /** Copies what the description needs from one column, reading each property once. */
 function copyColumn(
   grid: Grid,
@@ -132,10 +150,7 @@ function copyColumn(
   const type = at(grid, column, 'type');
   const limits: GridColumnLimits = {};
   for (const flag of ['filterable', 'sortable', 'groupable', 'pivotable', 'aggregable'] as const) {
-    // While pivoting, these two are the app's, and left out when its definitions are unreadable.
-    const value =
-      pivot && overridden(flag) ? pivot.limits?.get(field)?.[flag] : at(grid, column, flag);
-    if (value === false) limits[flag] = false;
+    if (limitOf(grid, column, field, flag, pivot) === false) limits[flag] = false;
   }
   const available = at(grid, column, 'availableAggregationFunctions');
   if (Array.isArray(available)) {

@@ -322,6 +322,23 @@ describe('while pivoting', () => {
     expect(snapshotOf(api).columns).toEqual(snapshotOf(pivotGrid()).columns);
   });
 
+  test('a column added during the pivot, which the grid did not keep aside, gives its own limits', () => {
+    const api = pivotGrid();
+    // As `updateColumns` adds it while pivoting: shown with its own flags, not kept aside.
+    const added = column('added', {
+      type: 'number',
+      sortable: false,
+      groupable: false,
+      aggregable: false,
+    });
+    api.getAllColumns = () => [...pivoted(APP), added];
+    expect(snapshotOf(api).columns?.added).toEqual({
+      sortable: false,
+      groupable: false,
+      aggregable: false,
+    });
+  });
+
   test("with the app's definitions unreadable, those two are left out and the rest is sent", () => {
     const api = pivotGrid();
     keepAside(api, 'moved');
