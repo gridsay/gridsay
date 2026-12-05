@@ -69,6 +69,8 @@ export type GridColumnLimits = {
   groupable?: boolean;
   pivotable?: boolean;
   aggregable?: boolean;
+  /** `false`: a question cannot show or hide this column. Left out means it can. */
+  hideable?: boolean;
   /** The only aggregation functions this column accepts. */
   aggregationFunctions?: string[];
   /** A singleSelect's options: the stored value and the label the user sees. */
@@ -79,12 +81,17 @@ export type GridColumnLimits = {
 export type GridSnapshot = {
   /** The table library that sent the request. Left out means the MUI X Data Grid. */
   table?: 'mui-x' | 'tanstack-table';
+  /** Optional answer fields this package applies. The only one today is `'hiddenColumns'`. */
+  accepts?: string[];
   /** Features switched off for the whole grid, or not installed (charts). */
   disabled?: GridFeature[];
   /** Keyed by column field. Only columns with a restriction or options are listed. */
   columns?: Record<string, GridColumnLimits>;
   /** The grid's current state, in the shape of the answer. A key left out means that part is empty. */
-  state?: Partial<Omit<GridState, 'select' | 'chart'>>;
+  state?: Partial<Omit<GridState, 'select' | 'chart'>> & {
+    /** The described columns that are hidden now, in column order. Left out means none. */
+    hiddenColumns?: string[];
+  };
 };
 
 export type PromptRequest = {
@@ -96,7 +103,14 @@ export type PromptRequest = {
   grid?: GridSnapshot;
 };
 
-export type PromptData = GridState & { conversationId: string };
+export type PromptData = GridState & {
+  conversationId: string;
+  /**
+   * Present only when the request accepted it and the answer changes which columns are hidden:
+   * every described column that is hidden after the answer. `[]` means none.
+   */
+  hiddenColumns?: string[];
+};
 
 export type AgGridPromptRequest = {
   query: string;

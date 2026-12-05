@@ -90,7 +90,8 @@ export function isPromptData(value: unknown): value is PromptData {
       (item): item is { column: string } => isRecord(item) && isName(item.column),
     ) &&
     isPivoting(value.pivoting) &&
-    isChart(value.chart)
+    isChart(value.chart) &&
+    (value.hiddenColumns === undefined || isListOf(value.hiddenColumns, isName))
   );
 }
 
