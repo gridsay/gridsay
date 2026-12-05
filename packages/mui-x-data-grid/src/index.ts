@@ -9,11 +9,12 @@ import {
 } from '@gridsay/core';
 import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
 import { Grid } from './boundary';
-import { type GridApi, gridWarning } from './grid';
+import { type GridApi, gridWarning, type Visibility } from './grid';
 import { finish, oneAtATime, type PromptResolver, type Sent } from './queue';
 import { boundedContext, readSnapshot } from './snapshot';
 
 export {
+  CANNOT_APPLY_CODE,
   CONNECTION_FAILED_CODE,
   GridsayError,
   INVALID_ANSWER_CODE,
@@ -45,6 +46,11 @@ export type PromptResolverOptions = {
   privateMode?: boolean | undefined;
   /** Your id for the end user. */
   referenceId?: string | undefined;
+  /**
+   * Abilities that are off unless switched on. `columnVisibility: true` lets questions show and
+   * hide columns, on a grid that can take it (see the README).
+   */
+  features?: { columnVisibility?: boolean | undefined } | undefined;
 };
 
 /**
@@ -69,6 +75,15 @@ function hold(member: string, error: unknown): Held {
 }
 
 const thrownOf = (held: Held): unknown => held.error?.deref() ?? held.text;
+
+/** Off when the flag cannot be read: the request is then what 1.0.0 sends. */
+function columnVisibilityOn(options: PromptResolverOptions): boolean {
+  try {
+    return options.features?.columnVisibility === true;
+  } catch {
+    return false;
+  }
+}
 
 /** These options admit an explicit `undefined`; core's, as published, do not: such entries go. */
 function requestOptionsOf(options: PromptResolverOptions): RequestOptions {
@@ -152,14 +167,20 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     const headers = await requestHeaders(requestOptions);
     const body: PromptRequest = { context: boundedContext(context), query, options: promptOptions };
     if (conversationId !== undefined) body.conversationId = conversationId;
+    let visibility: Visibility | undefined;
+    // The context the request posts, only when showing and hiding columns is switched on.
+    const offer = columnVisibilityOn(options) ? body.context : undefined;
     // Only while the grid is in the document; found detached at any access, the description is
     // dropped and the question goes out as from the grid's own resolver.
     if (grid?.connected()) {
       try {
         const columns = grid.columns();
-        const described = readSnapshot(grid, columns, grid.switches());
+        const described = readSnapshot(grid, columns, grid.switches(), offer);
         // Checked once more after the last read: a grid that left during it is not described.
-        if (!grid.detached && grid.connected()) body.grid = described;
+        if (!grid.detached && grid.connected()) {
+          body.grid = described.snapshot;
+          visibility = described.visibility;
+        }
       } catch (error) {
         // Whatever was thrown, and whatever its class: the question goes out undescribed.
         grid.undescribed(error);
@@ -173,7 +194,7 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
       throw new GridsayError(CONNECTION_FAILED, { code: CONNECTION_FAILED_CODE, cause });
     }
     const data = await readResponse(response);
-    return finish(grid, data);
+    return finish(grid, data, visibility);
   }
 
   // An `apiRef` that throws when read is a grid the helper cannot see: reported once, not described.

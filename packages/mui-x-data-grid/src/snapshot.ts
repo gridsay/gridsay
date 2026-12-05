@@ -8,7 +8,7 @@ import type {
 } from '@gridsay/core';
 import { isRecord } from '@gridsay/core/internal';
 import type { Grid, PivotModel, Switches } from './boundary';
-import { type Column, SINGLE_GROUPING_FIELD } from './grid';
+import { type Column, SINGLE_GROUPING_FIELD, type Visibility } from './grid';
 
 type Option = NonNullable<GridColumnLimits['options']>[number];
 type State = NonNullable<GridSnapshot['state']>;
@@ -25,9 +25,34 @@ const isGenerated = (field: string) =>
 type Operator = { value: unknown; requiresFilterValue: unknown };
 
 /** A column as copied, once, from the app's definition. */
-type Copied = { field: string; limits: GridColumnLimits; operators: Operator[] };
+type Copied = { field: string; type: unknown; limits: GridColumnLimits; operators: Operator[] };
+
+/** A column as showing and hiding columns needs it; `hideable` undefined when unreadable. */
+type Live = { field: string; control: boolean; hideable: boolean | undefined };
+
+/** The grid's own columns, by their fields in the tested release; grouping columns by prefix. */
+const OWN_COLUMNS = new Set([
+  '__check__',
+  '__detail_panel_toggle__',
+  '__reorder__',
+  '__tree_data_group__',
+  '__formula_row_number__',
+]);
+const GROUPING_PREFIX = '__row_group_by_columns_group';
+/**
+ * A column no question shows or hides: the grid's own, its pivot value columns, one too long to
+ * send, and `__proto__`, which no model can hold as a column.
+ */
+const isControl = (field: string) =>
+  OWN_COLUMNS.has(field) ||
+  field.startsWith(GROUPING_PREFIX) ||
+  field.includes(PIVOT_SEPARATOR) ||
+  field.length > 255 ||
+  field === '__proto__';
 
 const OPTIONS = 500;
+/** The gateway's cap on the hidden columns a grid sends. */
+const HIDDEN = 500;
 const AGGREGATION_FUNCTIONS = 32;
 const OPERATORS = 64;
 
@@ -91,9 +116,8 @@ function readOptions(grid: Grid, column: Column, field: string): Option[] {
 }
 
 /** Copies what the description needs from one column, reading each property once. */
-function copyColumn(grid: Grid, column: Column): Copied | undefined {
-  const field = at(grid, column, 'field');
-  if (typeof field !== 'string' || isGenerated(field) || field.length > 255) return undefined;
+function copyColumn(grid: Grid, column: Column, field: string): Copied | undefined {
+  if (isGenerated(field) || field.length > 255) return undefined;
   const type = at(grid, column, 'type');
   const limits: GridColumnLimits = {};
   for (const flag of ['filterable', 'sortable', 'groupable', 'pivotable', 'aggregable'] as const) {
@@ -118,7 +142,53 @@ function copyColumn(grid: Grid, column: Column): Copied | undefined {
           }
         : { value: undefined, requiresFilterValue: undefined },
   );
-  return { field, limits, operators };
+  return { field, type, limits, operators };
+}
+
+/**
+ * Reads what showing and hiding columns needs of a column, besides what `copyColumn` read: a read
+ * that throws leaves `hideable` unknown, and the rest of the description as it is.
+ */
+function liveColumn(grid: Grid, column: Column, field: string, copied?: Copied): Live {
+  if (isControl(field)) return { field, control: true, hideable: false };
+  const read = (key: string) => grid.optional(() => at(grid, column, key));
+  const type = copied ? { value: copied.type } : read('type');
+  const hideable = read('hideable');
+  return {
+    field,
+    // An actions column holds buttons, not values.
+    control: type?.value === 'actions',
+    hideable: type && hideable ? hideable.value !== false : undefined,
+  };
+}
+
+/** The columns a question may show or hide now, read again; undefined when they cannot be. */
+function changeableNow(grid: Grid): Set<string> | undefined {
+  const live = grid.optional(() =>
+    (firstOf(grid, grid.columns(), Number.POSITIVE_INFINITY) as Column[]).flatMap((column) => {
+      const field = at(grid, column, 'field');
+      return typeof field === 'string' ? [liveColumn(grid, column, field)] : [];
+    }),
+  )?.value;
+  return live && new Set(live.filter((c) => !c.control && c.hideable).map((c) => c.field));
+}
+
+/** The fields the posted context lists as data columns, not only as derived from another column. */
+function dataColumnsOf(context: string): Set<string> {
+  let entries: unknown;
+  try {
+    entries = JSON.parse(context);
+  } catch {
+    return new Set();
+  }
+  if (!Array.isArray(entries)) return new Set();
+  return new Set(
+    entries.flatMap((entry) =>
+      isRecord(entry) && typeof entry.field === 'string' && entry.derivedFrom === undefined
+        ? [entry.field]
+        : [],
+    ),
+  );
 }
 
 /**
@@ -258,14 +328,42 @@ function switchedOff(on: Switches): GridFeature[] {
 }
 
 /**
+ * What showing and hiding columns needs, when the grid can take it: the columns a question may
+ * name are those the posted context lists as data columns and the grid has, other than its own
+ * columns and actions columns; at least one of them must be one a question may change.
+ */
+function readVisibility(grid: Grid, live: Live[], context: string): Visibility | undefined {
+  if (!grid.columnSelector()) return undefined;
+  const model = grid.visibilityModel();
+  if (!model || !grid.canSetVisibility()) return undefined;
+  // Every hidden column the grid has counts, its own included.
+  if (live.filter((c) => model[c.field] === false).length > HIDDEN) return undefined;
+  const listed = dataColumnsOf(context);
+  const columns = live.filter((c) => !c.control && listed.has(c.field));
+  // A lock that could not be read is not guessed.
+  if (columns.some((c) => c.hideable === undefined)) return undefined;
+  const hideable = new Set(columns.filter((c) => c.hideable).map((c) => c.field));
+  if (hideable.size === 0) return undefined;
+  return {
+    described: new Set(columns.map((c) => c.field)),
+    hideable,
+    hidden: new Set(columns.filter((c) => model[c.field] === false).map((c) => c.field)),
+    changeable: () => changeableNow(grid),
+  };
+}
+
+/**
  * What the grid allows and shows, from its columns, leaving out everything at its default and
- * whatever of the grid's own state cannot be read.
+ * whatever of the grid's own state cannot be read. `context`, the context the request posts, is
+ * given only when the app switched on showing and hiding columns; `visibility` is then set when the
+ * grid can take it.
  */
 export function readSnapshot(
   grid: Grid,
   allColumns: Column[],
   on: Switches | undefined,
-): GridSnapshot {
+  context?: string,
+): { snapshot: GridSnapshot; visibility: Visibility | undefined } {
   const disabled: GridFeature[] = [];
   // Settings the helper could not read are left out rather than guessed; the grid itself still
   // ignores the parts of an answer for features it has switched off, and a chart without one.
@@ -274,21 +372,46 @@ export function readSnapshot(
 
   // The app's column definitions, read once, inside the gate, into plain copies: a throw there, or
   // the grid gone by the end of that read, and nothing is described.
+  const live: Live[] = [];
   const copied = grid.column(() => {
     const list = firstOf(grid, allColumns, Number.POSITIVE_INFINITY) as Column[];
-    return list.flatMap((column) => copyColumn(grid, column) ?? []);
+    return list.flatMap((column) => {
+      const field = at(grid, column, 'field');
+      if (typeof field !== 'string') return [];
+      const copy = copyColumn(grid, column, field);
+      if (context !== undefined) live.push(liveColumn(grid, column, field, copy));
+      return copy ?? [];
+    });
   });
+  const state = readState(grid, new Map(copied.map((c) => [c.field, c.operators])));
+  // Only with the grid's settings read, the view sent and out of pivot mode (the state has a pivot
+  // only then). Otherwise the request is exactly 1.0.0's.
+  const visibility =
+    context !== undefined && on && state && !state.pivoting
+      ? readVisibility(grid, live, context)
+      : undefined;
+  const locked = new Set(
+    [...(visibility?.described ?? [])].filter((field) => !visibility?.hideable.has(field)),
+  );
   const columns: NonNullable<GridSnapshot['columns']> = {};
   for (const { field, limits } of copied) {
-    if (Object.keys(limits).length > 0) columns[field] = limits;
+    const entry = locked.has(field) ? { ...limits, hideable: false } : limits;
+    if (Object.keys(entry).length > 0) columns[field] = entry;
   }
-  const state = readState(grid, new Map(copied.map((c) => [c.field, c.operators])));
+  // A locked column the rest of the description leaves out, such as `__cost__`.
+  for (const field of locked) {
+    if (!Object.hasOwn(columns, field)) columns[field] = { hideable: false };
+  }
 
   const snapshot: GridSnapshot = {};
+  if (visibility) snapshot.accepts = ['hiddenColumns'];
   if (disabled.length > 0) snapshot.disabled = disabled;
   if (Object.keys(columns).length > 0) snapshot.columns = columns;
   // Sent even when empty: the server takes it over the conversation's last answer. Left out only
   // when it cannot be read, so the server keeps the conversation's last answer instead.
-  if (state) snapshot.state = state;
-  return snapshot;
+  if (state) {
+    if (visibility?.hidden.size) state.hiddenColumns = [...visibility.hidden];
+    snapshot.state = state;
+  }
+  return { snapshot, visibility };
 }

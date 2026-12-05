@@ -20,6 +20,12 @@ const releaseNotes = () => {
   return existsSync(changeset) ? readFileSync(changeset, 'utf8') : read('../CHANGELOG.md');
 };
 
+/** The release notes for showing and hiding columns, until `changeset version` moves them. */
+const HIDDEN_COLUMNS_NOTES = new URL(
+  '../../../.changeset/mui-x-data-grid-hidden-columns.md',
+  import.meta.url,
+);
+
 const ANSWER: PromptData = {
   conversationId: 'c1',
   select: -1,
@@ -212,6 +218,52 @@ describe('what the README must say', () => {
     );
     expect(text).not.toMatch(/refuses (before sending|with `unexpected_error`)/);
     expect(text).not.toContain('treats every feature as switched on');
+  });
+
+  test('showing and hiding columns: off unless switched on, what it needs, the lock, its limits', () => {
+    const text = squash(readme);
+    const notes = squash(
+      existsSync(HIDDEN_COLUMNS_NOTES)
+        ? readFileSync(HIDDEN_COLUMNS_NOTES, 'utf8')
+        : read('../CHANGELOG.md'),
+    );
+    for (const sentence of [
+      'Off unless you switch it on:',
+      'features: { columnVisibility: true }',
+      'the column panel is on (`disableColumnSelector` is not set);',
+      'Set `hideable: false` on a column',
+      'a column you show or hide by hand while the question is out stays as you left it',
+      'if one has been removed or locked while the question was out, it changes nothing',
+      'the helper tries once to put the columns back',
+      'if putting them back fails too, the columns can stay as the answer set them, in part or in whole',
+      '`useKeepGroupedColumnsHidden`',
+      'The change stays if the grid then refuses another part of the same answer',
+      'With a controlled `columnVisibilityModel`, update it from `onColumnVisibilityModelChange`',
+      'The assistant panel has no entry for showing or hiding columns',
+      'An app that imports `GridsayError` from `@gridsay/core`',
+      'still in the grid when the question is asked',
+      'whose field is over 255 characters, contains the pivot separator `>->`, or is `__proto__`',
+      'a `hideable` (or `type`) that throws then is reported, the description is kept, and the question cannot show or hide columns',
+      'a column that cannot be read again when the answer arrives makes that answer fail with `cannot_apply`',
+    ]) {
+      expect(text).toContain(sentence);
+    }
+    for (const sentence of [
+      'Off unless you switch it on',
+      '`features: { columnVisibility: true }`',
+      'the helper tries once to put the columns back',
+      '`useKeepGroupedColumnsHidden`',
+      'still in the grid when the question is asked',
+      'whose field is over 255 characters, contains the pivot separator `>->`, or is `__proto__`',
+      'An app that imports `GridsayError` from `@gridsay/core` upgrades `@gridsay/core` to 0.2.0 as well, or imports it from `@gridsay/mui-x-data-grid`.',
+    ]) {
+      expect(notes).toContain(sentence);
+    }
+    // Nothing says it is on by itself, or that the grid applies nothing after a failed write.
+    for (const said of [text, notes]) {
+      expect(said).not.toMatch(/With `apiRef`, a question can show|has no list of changes/);
+      expect(said).not.toContain('the grid applies nothing of that answer');
+    }
   });
 
   test('the versioning rule: codes are the contract, majors only for breaks', () => {

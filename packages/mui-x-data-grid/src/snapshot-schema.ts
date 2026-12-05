@@ -10,6 +10,7 @@ const columnSort = z.object({ column: z.string(), direction: z.enum(['asc', 'des
 const aggregation = z.record(z.string(), z.enum(['avg', 'sum', 'min', 'max', 'size']));
 
 export const gridSnapshotSchema = z.object({
+  accepts: z.array(z.string().max(64)).max(32).optional(),
   disabled: z
     .array(
       z.enum([
@@ -32,6 +33,7 @@ export const gridSnapshotSchema = z.object({
         groupable: z.boolean().optional(),
         pivotable: z.boolean().optional(),
         aggregable: z.boolean().optional(),
+        hideable: z.boolean().optional(),
         aggregationFunctions: z.array(z.string().max(64)).max(32).optional(),
         options: z
           .array(
@@ -60,6 +62,7 @@ export const gridSnapshotSchema = z.object({
         }),
         z.strictObject({}),
       ]),
+      hiddenColumns: z.array(z.string().max(255)).max(500),
     })
     .partial()
     .optional(),

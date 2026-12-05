@@ -5,18 +5,48 @@ import type { GridApi } from './grid';
 import { boundedContext, readSnapshot } from './snapshot';
 import { gridSnapshotSchema } from './snapshot-schema';
 
-const snapshotOf = (api: GridApi) => {
+/** `context`: what the request posts, given only when showing and hiding columns is switched on. */
+const snapshotOf = (api: GridApi, context?: string) => {
   const grid = new Grid(api, (failure) => {
     throw failure.error;
   });
-  return readSnapshot(grid, grid.columns(), grid.switches());
+  return readSnapshot(grid, grid.columns(), grid.switches(), context).snapshot;
 };
+const contextOf = (...fields: string[]) => JSON.stringify(fields.map((field) => ({ field })));
 
 test('an unrestricted grid with charts sends only its empty state', () => {
   const { api, grid } = fakeGrid();
   api.state.chartsIntegration.activeChartId = 'main';
   grid.columns = [column('name'), column('salary', { type: 'number' })];
   expect(snapshotOf(api)).toEqual({ state: {} });
+  // Switched on, it also says that answers may show and hide columns.
+  expect(snapshotOf(api, contextOf('name', 'salary'))).toEqual({
+    accepts: ['hiddenColumns'],
+    state: {},
+  });
+});
+
+test('locked columns and the described columns hidden now, in column order', () => {
+  const { api, grid } = fakeGrid();
+  api.state.chartsIntegration.activeChartId = 'main';
+  grid.columns = [
+    column('__check__', { hideable: false }),
+    column('name', { hideable: true }),
+    column('salary'),
+    column('id', { hideable: false, sortable: false }),
+    column('email', { hideable: false }),
+  ];
+  // Model entries for the grid's own columns, and for columns it no longer has, stay out.
+  api.state.columns = {
+    columnVisibilityModel: { id: false, __check__: false, gone: false, name: true, salary: false },
+  };
+  const snapshot = snapshotOf(api, contextOf('__check__', 'name', 'salary', 'id', 'email'));
+  expect(snapshot).toEqual({
+    accepts: ['hiddenColumns'],
+    columns: { id: { sortable: false, hideable: false }, email: { hideable: false } },
+    state: { hiddenColumns: ['salary', 'id'] },
+  });
+  expect(gridSnapshotSchema.safeParse(snapshot).success).toBe(true);
 });
 
 test('lists switched-off features', () => {
