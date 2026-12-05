@@ -25,6 +25,7 @@ export type ColumnInfo = {
   filterable: boolean;
   sortable: boolean;
   groupable: boolean;
+  hideable: boolean;
 };
 
 const EXAMPLES = 5;
@@ -76,6 +77,7 @@ export function readFeatures(table: AssistantTable) {
     grouping:
       !!table.setGrouping && (!!options.manualGrouping || groupsLikeTheGrid(options.features)),
     selection: !!table.setRowSelection && options.enableRowSelection !== false,
+    hiding: !!table.setColumnVisibility,
   };
 }
 
@@ -103,6 +105,7 @@ export function readColumns(table: AssistantTable): ColumnInfo[] {
           (column.getCanSort?.() ?? false) &&
           (!!table.options.manualSorting || sortsLikeTheGrid(column)),
         groupable: on.grouping && (column.getCanGroup?.() ?? false),
+        hideable: on.hiding && (column.getCanHide?.() ?? false),
       };
       const { header } = column.columnDef;
       if (typeof header === 'string') info.header = header;
@@ -139,8 +142,15 @@ function readFilters(table: AssistantTable) {
   return { filters, or };
 }
 
-/** What the table allows and shows. Aggregation, pivoting and charts are not TanStack state. */
-export function readSnapshot(table: AssistantTable, columns: readonly ColumnInfo[]): GridSnapshot {
+/**
+ * What the table allows and shows. Aggregation, pivoting and charts are not TanStack state.
+ * Hidden columns are offered only when `visibility` is switched on and the table can use it.
+ */
+export function readSnapshot(
+  table: AssistantTable,
+  columns: readonly ColumnInfo[],
+  visibility: boolean,
+): GridSnapshot {
   const on = readFeatures(table);
   const disabled: GridFeature[] = [];
   if (!columns.some((c) => c.filterable)) disabled.push('filtering');
@@ -150,12 +160,22 @@ export function readSnapshot(table: AssistantTable, columns: readonly ColumnInfo
   if (!on.selection) disabled.push('selection');
   disabled.push('charts');
 
+  const map = table.store.get().columnVisibility ?? {};
+  const hidden = columns.filter((c) => map[c.id] === false).map((c) => c.id);
+  // Gridsay reads at most 500 hidden ids, and a lock on a column named `__proto__` never reaches it.
+  const hiding =
+    visibility &&
+    columns.some((c) => c.hideable) &&
+    !columns.some((c) => c.id === '__proto__' && !c.hideable) &&
+    hidden.length <= 500;
+
   const limits: NonNullable<GridSnapshot['columns']> = {};
   for (const column of columns) {
     const limit: GridColumnLimits = {};
     if (!disabled.includes('filtering') && !column.filterable) limit.filterable = false;
     if (!disabled.includes('sorting') && !column.sortable) limit.sortable = false;
     if (!disabled.includes('grouping') && !column.groupable) limit.groupable = false;
+    if (hiding && !column.hideable) limit.hideable = false;
     if (column.options.length > 0) limit.options = column.options;
     if (Object.keys(limit).length > 0) limits[column.id] = limit;
   }
@@ -172,8 +192,11 @@ export function readSnapshot(table: AssistantTable, columns: readonly ColumnInfo
     }));
   }
   if (grouping.length > 0) state.grouping = grouping.map((column) => ({ column }));
+  if (hiding && hidden.length > 0) state.hiddenColumns = hidden;
 
   const snapshot: GridSnapshot = { table: 'tanstack-table', disabled };
+  // Offered only when it can be used, so a table that cannot sends what 0.1 sent.
+  if (hiding) snapshot.accepts = ['hiddenColumns'];
   if (Object.keys(limits).length > 0) snapshot.columns = limits;
   // Always sent, even when empty: the server takes it over the conversation's last answer.
   snapshot.state = state;

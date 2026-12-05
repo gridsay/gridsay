@@ -1,6 +1,7 @@
 import {
   columnFilteringFeature,
   columnGroupingFeature,
+  columnVisibilityFeature,
   constructTable,
   createColumnHelper,
   createExpandedRowModel,
@@ -23,8 +24,8 @@ import type { AssistantColumnMeta } from './types';
 /** A test double's row: an id and any cells. */
 export type Row = { id: string; [column: string]: unknown };
 
-/** Every feature the plugin uses, registered the way the TanStack docs show, with its grouping. */
-export const features = tableFeatures({
+/** Every feature the plugin used before it could show and hide columns. */
+export const withoutHiding = tableFeatures({
   coreReactivityFeature: storeReactivityBindings(),
   columnFilteringFeature,
   globalFilteringFeature,
@@ -41,6 +42,9 @@ export const features = tableFeatures({
   rowSelectionFeature,
 });
 
+/** Every feature the plugin uses, registered the way the TanStack docs show, with its grouping. */
+export const features = tableFeatures({ ...withoutHiding, columnVisibilityFeature });
+
 const helper = createColumnHelper<typeof features, Row>();
 
 type ColumnOptions = {
@@ -49,6 +53,7 @@ type ColumnOptions = {
   enableSorting?: boolean;
   enableGrouping?: boolean;
   enableColumnFilter?: boolean;
+  enableHiding?: boolean;
   filterFn?: 'includesString';
 };
 
