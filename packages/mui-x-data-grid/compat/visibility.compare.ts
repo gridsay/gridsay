@@ -5,6 +5,7 @@
 import {
   DataGridPremium,
   type GridApiPremium,
+  type GridColDef,
   type GridColumnVisibilityModel,
 } from '@mui/x-data-grid-premium';
 import { createElement as h, type RefObject, useState } from 'react';
@@ -20,9 +21,9 @@ const rows = [
   { id: 2, country: 'France', amount: 9, status: 'closed', note: 'b' },
 ];
 // `status` is locked and starts hidden, as an app's id column might; `note` starts hidden.
-const columns = [
+const columns: GridColDef[] = [
   { field: 'country' },
-  { field: 'amount', type: 'number' as const },
+  { field: 'amount', type: 'number' },
   { field: 'status', hideable: false },
   { field: 'note' },
 ];
@@ -46,9 +47,11 @@ type HostProps = {
   apiRef: Ref;
   onPrompt: ReturnType<typeof createPromptResolver>;
   record: (model: GridColumnVisibilityModel) => void;
+  /** The app's columns, when it changes them. */
+  columns?: GridColDef[];
 };
 
-function Host({ owner, apiRef, onPrompt, record }: HostProps) {
+function Host({ owner, apiRef, onPrompt, record, columns: own = columns }: HostProps) {
   const [model, setModel] = useState(START);
   const ownership =
     owner === 'uncontrolled'
@@ -60,7 +63,7 @@ function Host({ owner, apiRef, onPrompt, record }: HostProps) {
     h(DataGridPremium, {
       apiRef,
       rows,
-      columns,
+      columns: own,
       aiAssistant: true,
       checkboxSelection: true,
       onPrompt,
@@ -83,6 +86,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+const ON = { columnVisibility: true };
 const HIDDEN = { status: false, note: false, amount: false };
 const ALL_SHOWN = { status: false };
 
@@ -105,7 +109,7 @@ test.each<[Owner, GridColumnVisibilityModel[]]>([
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const onPrompt = createPromptResolver({ url: '/api', apiRef });
+  const onPrompt = createPromptResolver({ url: '/api', apiRef, features: ON });
   root.render(h(Host, { owner, apiRef, onPrompt, record: (model) => changes.push(model) }));
   await settle();
   const api = apiRef.current as GridApiPremium;
@@ -134,6 +138,42 @@ test.each<[Owner, GridColumnVisibilityModel[]]>([
   const stored = JSON.stringify(api.state.aiAssistant.conversations);
   expect(stored).toContain('"conversationId":"c1"');
   expect(stored).not.toContain('hiddenColumns');
+  root.unmount();
+  container.remove();
+});
+
+test('a column locked while the question is out: nothing shown, cannot_apply', async () => {
+  const apiRef: Ref = { current: null };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onPrompt = createPromptResolver({ url: '/api', apiRef, features: ON });
+  const changes: GridColumnVisibilityModel[] = [];
+  const render = (own = columns) =>
+    root.render(
+      h(Host, {
+        owner: 'uncontrolled',
+        apiRef,
+        onPrompt,
+        record: (model) => changes.push(model),
+        columns: own,
+      }),
+    );
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    if (String(url) !== '/api') return new Response(null, { status: 204 });
+    // The app locks `note` while the question is out.
+    render(columns.map((c) => (c.field === 'note' ? { ...c, hideable: false } : c)));
+    await settle();
+    return Response.json({ ok: true, data: answerFor('show all columns') }, { status: 201 });
+  });
+  render();
+  await settle();
+  const api = apiRef.current as GridApiPremium;
+  const result = await api.aiAssistant.processPrompt('show all columns');
+  await settle();
+  expect(result).toBeInstanceOf(Error);
+  expect({ ...api.state.columns.columnVisibilityModel }).toEqual(START);
+  expect(changes).toEqual([]);
   root.unmount();
   container.remove();
 });
