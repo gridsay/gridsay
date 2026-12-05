@@ -91,7 +91,11 @@ function ProductsWithColumns() {
     onSortingChange: setSorting,
     onColumnVisibilityChange: setColumnVisibility,
   });
-  const assistant = useTableAssistant(table, { url: '/api/prompt', ...extra });
+  const assistant = useTableAssistant(table, {
+    url: '/api/prompt',
+    features: { columnVisibility: true },
+    ...extra,
+  });
   current = {
     assistant,
     ids: table.getRowModel().rows.map((row) => row.id),

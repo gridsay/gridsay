@@ -56,6 +56,8 @@ export type TableSlices = {
   grouping?: readonly string[];
   rowSelection?: Readonly<Record<string, true>>;
   columnVisibility?: Readonly<Visibility>;
+  /** Columns to hide and show, made on whatever map the table holds when it takes them. */
+  visibilityChange?: { hide: readonly string[]; show: readonly string[] };
   pagination?: Readonly<Pagination>;
   expanded?: Expanded;
 };

@@ -49,6 +49,11 @@ export const CANNOT_APPLY = 'This answer could not be applied to the table.';
 export type TableAssistantOptions = RequestOptions & {
   /** Where the prompt is posted: your own proxy route, or the Gridsay gateway. */
   url: string;
+  /** What questions may change beyond filters, sorting, grouping and selection. Each is off unless `true`. */
+  features?: {
+    /** Hide and show columns, on a table with `columnVisibilityFeature`. */
+    columnVisibility?: boolean;
+  };
 };
 
 export type TableAssistant = {
@@ -88,14 +93,7 @@ export const assistantColumn = {
 
 /** How long a table that owns its state outside TanStack (React state, say) has to take an answer. */
 const SETTLE_TIMEOUT = 1_000;
-const KEYS = [
-  'columnFilters',
-  'globalFilter',
-  'sorting',
-  'grouping',
-  'rowSelection',
-  'columnVisibility',
-] as const;
+const KEYS = ['columnFilters', 'globalFilter', 'sorting', 'grouping', 'rowSelection'] as const;
 
 function cannotApply(detail: string): never {
   throw new GridsayError(CANNOT_APPLY, { code: CANNOT_APPLY_CODE, detail });
@@ -143,16 +141,20 @@ function filterEntries(filters: StoredFilter[], or: boolean) {
 /** What the question sent: the columns it described and the table's snapshot. */
 type Sent = { columns: readonly ColumnInfo[]; grid: GridSnapshot };
 
+type Visibility = Readonly<Record<string, boolean>>;
+type VisibilityChange = NonNullable<TableSlices['visibilityChange']>;
+
 /**
- * The live visibility map with the columns the answer hid or showed, against the hidden ones the
- * question sent, changed. Other entries stay, so a column toggled meanwhile keeps its toggle.
- * Undefined when the answer changes no column.
+ * The columns the answer hid or showed, against the hidden ones the question sent, that the table
+ * does not already show that way; undefined when there are none. Each must still be a column that
+ * can hide now, or nothing is written.
  */
 function visibility(
   table: AssistantTable,
   hidden: readonly string[],
   { columns, grid }: Sent,
-): TableSlices['columnVisibility'] {
+  live: ReadonlyMap<string, ColumnInfo>,
+): VisibilityChange | undefined {
   if (!grid.accepts?.includes('hiddenColumns')) {
     cannotApply('hiddenColumns: column visibility is off');
   }
@@ -164,17 +166,38 @@ function visibility(
   const now = new Set(hidden);
   const changed = columns.filter((column) => was.has(column.id) !== now.has(column.id));
   for (const { id, hideable } of changed) {
+    const name = JSON.stringify(id);
+    const column = live.get(id);
+    if (!column) cannotApply(`hiddenColumns: no column ${name}`);
     const verb = now.has(id) ? 'hidden' : 'shown';
-    if (!hideable) cannotApply(`hiddenColumns: column ${JSON.stringify(id)} cannot be ${verb}`);
+    if (!hideable || !column.hideable)
+      cannotApply(`hiddenColumns: column ${name} cannot be ${verb}`);
   }
-  if (changed.length === 0) return undefined;
-  // Hidden is `false`; shown is no entry. Built from entries so that any column id is an own key.
-  const shown = new Set(changed.filter(({ id }) => was.has(id)).map(({ id }) => id));
-  const live = table.store.get().columnVisibility ?? {};
-  const entries = Object.entries(live).filter(([id]) => !shown.has(id));
-  for (const { id } of changed) if (now.has(id)) entries.push([id, false]);
+  const map: Visibility = table.store.get().columnVisibility ?? {};
+  const hide = changed.filter(({ id }) => now.has(id) && map[id] !== false).map(({ id }) => id);
+  const show = changed.filter(({ id }) => !now.has(id) && map[id] === false).map(({ id }) => id);
+  return hide.length + show.length > 0 ? { hide, show } : undefined;
+}
+
+/** `previous` with the change made: hidden is `false`, shown is no entry, any id an own key. */
+function withChange(previous: Visibility, { hide, show }: VisibilityChange) {
+  const shown = new Set(show);
+  const entries = Object.entries(previous).filter(([id]) => !shown.has(id));
+  for (const id of hide) entries.push([id, false]);
   return Object.fromEntries(entries);
 }
+
+const hiddenIn = (map: Visibility) => Object.keys(map).filter((id) => map[id] === false);
+
+/** By which columns are hidden: an owner may order the map, or store `true`, as it likes. */
+function sameHidden(map: Visibility, target: Visibility) {
+  const hidden = new Set(hiddenIn(map));
+  const wanted = hiddenIn(target);
+  return hidden.size === wanted.length && wanted.every((id) => hidden.has(id));
+}
+
+const takes = (map: Visibility, { hide, show }: VisibilityChange) =>
+  hide.every((id) => map[id] === false) && show.every((id) => map[id] !== false);
 
 /** The state the answer sets, or a `CANNOT_APPLY` naming what the table cannot take. */
 function plan(table: AssistantTable, data: PromptData, sent: Sent): TableSlices {
@@ -225,22 +248,31 @@ function plan(table: AssistantTable, data: PromptData, sent: Sent): TableSlices 
   if (on.grouping) next.grouping = data.grouping.map((group) => group.column);
 
   if (data.hiddenColumns !== undefined) {
-    const columnVisibility = visibility(table, data.hiddenColumns, sent);
-    if (columnVisibility) next.columnVisibility = columnVisibility;
+    const change = visibility(table, data.hiddenColumns, sent, columns);
+    if (change) next.visibilityChange = change;
   }
 
   if (data.select > 0 && !on.selection) cannotApply('select: row selection is off');
   return next;
 }
 
-function write(table: AssistantTable, slices: TableSlices) {
-  if (slices.columnFilters) table.setColumnFilters?.([...slices.columnFilters]);
-  if ('globalFilter' in slices) table.setGlobalFilter?.(slices.globalFilter);
-  if (slices.sorting) table.setSorting?.([...slices.sorting]);
-  if (slices.grouping) table.setGrouping?.([...slices.grouping]);
-  if (slices.rowSelection) table.setRowSelection?.({ ...slices.rowSelection });
-  const { columnVisibility } = slices;
-  if (columnVisibility) table.setColumnVisibility?.(() => ({ ...columnVisibility }));
+/** Runs one setter: at once, or only while no reset has come, or ignoring a throw. */
+type Run = (set: () => void) => void;
+const call: Run = (set) => set();
+
+function write(table: AssistantTable, slices: TableSlices, run: Run = call) {
+  const { columnFilters, sorting, grouping, rowSelection, columnVisibility, visibilityChange } =
+    slices;
+  if (columnFilters) run(() => table.setColumnFilters?.([...columnFilters]));
+  if ('globalFilter' in slices) run(() => table.setGlobalFilter?.(slices.globalFilter));
+  if (sorting) run(() => table.setSorting?.([...sorting]));
+  if (grouping) run(() => table.setGrouping?.([...grouping]));
+  if (rowSelection) run(() => table.setRowSelection?.({ ...rowSelection }));
+  if (columnVisibility) run(() => table.setColumnVisibility?.(() => ({ ...columnVisibility })));
+  // Made on the map the owner holds when it applies it, so a change queued before it stays.
+  if (visibilityChange) {
+    run(() => table.setColumnVisibility?.((previous) => withChange(previous, visibilityChange)));
+  }
 }
 
 /** The current value of each slice `keys` names, with the page and the expanded rows. */
@@ -252,7 +284,7 @@ function pick(table: AssistantTable, keys: TableSlices): TableSlices {
   if (keys.sorting) before.sorting = state.sorting ?? [];
   if (keys.grouping) before.grouping = state.grouping ?? [];
   if (keys.rowSelection) before.rowSelection = state.rowSelection ?? {};
-  if (keys.columnVisibility) before.columnVisibility = state.columnVisibility ?? {};
+  if (keys.visibilityChange) before.columnVisibility = state.columnVisibility ?? {};
   if (state.pagination) before.pagination = state.pagination;
   if (state.expanded !== undefined) before.expanded = state.expanded;
   return before;
@@ -265,7 +297,12 @@ async function settle(table: AssistantTable, target: TableSlices) {
   const deadline = Date.now() + SETTLE_TIMEOUT;
   const shows = () => {
     const state = table.store.get();
-    return KEYS.every((key) => !(key in target) || same(state[key], target[key]));
+    const map = state.columnVisibility ?? {};
+    return (
+      KEYS.every((key) => !(key in target) || same(state[key], target[key])) &&
+      (!target.columnVisibility || sameHidden(map, target.columnVisibility)) &&
+      (!target.visibilityChange || takes(map, target.visibilityChange))
+    );
   };
   while (!shows()) {
     if (Date.now() > deadline)
@@ -283,7 +320,13 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
  */
 async function restore(table: AssistantTable, before: TableSlices, live: () => boolean) {
   if (!live()) return;
-  write(table, before);
+  // Each setter on its own: one that throws does not keep the others from putting their part back.
+  write(table, before, (set) => {
+    if (!live()) return;
+    try {
+      set();
+    } catch {}
+  });
   try {
     await settle(table, before);
   } catch {}
@@ -327,12 +370,16 @@ async function apply(
 ): Promise<TableSlices> {
   const next = plan(table, data, sent);
   const before = pick(table, { ...next, ...(data.select > 0 ? { rowSelection: {} } : {}) });
+  // A setter may call `reset()`; the setters after it then write nothing.
+  const unlessReset: Run = (set) => {
+    if (live()) set();
+  };
   try {
-    write(table, next);
+    write(table, next, unlessReset);
     await settle(table, next);
     if (data.select > 0 && live()) {
       const selected = { rowSelection: firstRows(table, data.select) };
-      write(table, selected);
+      write(table, selected, unlessReset);
       await settle(table, selected);
     }
   } catch (cause) {
@@ -400,7 +447,7 @@ export function createTableAssistant(
       );
     }
     const columns = readColumns(table);
-    const grid = readSnapshot(table, columns);
+    const grid = readSnapshot(table, columns, options.features?.columnVisibility === true);
     const body: PromptRequest = {
       query,
       context: JSON.stringify(readContext(columns)),

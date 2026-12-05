@@ -142,8 +142,15 @@ function readFilters(table: AssistantTable) {
   return { filters, or };
 }
 
-/** What the table allows and shows. Aggregation, pivoting and charts are not TanStack state. */
-export function readSnapshot(table: AssistantTable, columns: readonly ColumnInfo[]): GridSnapshot {
+/**
+ * What the table allows and shows. Aggregation, pivoting and charts are not TanStack state.
+ * Hidden columns are offered only when `visibility` is switched on and the table can use it.
+ */
+export function readSnapshot(
+  table: AssistantTable,
+  columns: readonly ColumnInfo[],
+  visibility: boolean,
+): GridSnapshot {
   const on = readFeatures(table);
   const disabled: GridFeature[] = [];
   if (!columns.some((c) => c.filterable)) disabled.push('filtering');
@@ -153,10 +160,14 @@ export function readSnapshot(table: AssistantTable, columns: readonly ColumnInfo
   if (!on.selection) disabled.push('selection');
   disabled.push('charts');
 
-  const visibility = table.store.get().columnVisibility ?? {};
-  const hidden = columns.filter((c) => visibility[c.id] === false).map((c) => c.id);
-  // Gridsay reads at most 500 hidden ids; past that it would not know which columns are hidden.
-  const hiding = columns.some((c) => c.hideable) && hidden.length <= 500;
+  const map = table.store.get().columnVisibility ?? {};
+  const hidden = columns.filter((c) => map[c.id] === false).map((c) => c.id);
+  // Gridsay reads at most 500 hidden ids, and a lock on a column named `__proto__` never reaches it.
+  const hiding =
+    visibility &&
+    columns.some((c) => c.hideable) &&
+    !columns.some((c) => c.id === '__proto__' && !c.hideable) &&
+    hidden.length <= 500;
 
   const limits: NonNullable<GridSnapshot['columns']> = {};
   for (const column of columns) {
