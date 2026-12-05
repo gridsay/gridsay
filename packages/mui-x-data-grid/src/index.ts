@@ -76,7 +76,6 @@ function hold(member: string, error: unknown): Held {
 
 const thrownOf = (held: Held): unknown => held.error?.deref() ?? held.text;
 
-/** These options admit an explicit `undefined`; core's, as published, do not: such entries go. */
 /** Off when the flag cannot be read: the request is then what 1.0.0 sends. */
 function columnVisibilityOn(options: PromptResolverOptions): boolean {
   try {
@@ -86,6 +85,7 @@ function columnVisibilityOn(options: PromptResolverOptions): boolean {
   }
 }
 
+/** These options admit an explicit `undefined`; core's, as published, do not: such entries go. */
 function requestOptionsOf(options: PromptResolverOptions): RequestOptions {
   const result: RequestOptions = {};
   for (const [key, value] of Object.entries(options)) {
