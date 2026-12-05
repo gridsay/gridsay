@@ -20,6 +20,12 @@ const releaseNotes = () => {
   return existsSync(changeset) ? readFileSync(changeset, 'utf8') : read('../CHANGELOG.md');
 };
 
+/** The release notes for showing and hiding columns, until `changeset version` moves them. */
+const HIDDEN_COLUMNS_NOTES = new URL(
+  '../../../.changeset/mui-x-data-grid-hidden-columns.md',
+  import.meta.url,
+);
+
 const ANSWER: PromptData = {
   conversationId: 'c1',
   select: -1,
@@ -214,18 +220,43 @@ describe('what the README must say', () => {
     expect(text).not.toContain('treats every feature as switched on');
   });
 
-  test('showing and hiding columns: what it needs, the lock, and its limits', () => {
+  test('showing and hiding columns: off unless switched on, what it needs, the lock, its limits', () => {
     const text = squash(readme);
+    const notes = squash(
+      existsSync(HIDDEN_COLUMNS_NOTES)
+        ? readFileSync(HIDDEN_COLUMNS_NOTES, 'utf8')
+        : read('../CHANGELOG.md'),
+    );
     for (const sentence of [
+      'Off unless you switch it on:',
+      'features: { columnVisibility: true }',
       'the column panel is on (`disableColumnSelector` is not set);',
-      'at most 500 columns are hidden.',
       'Set `hideable: false` on a column',
       'a column you show or hide by hand while the question is out stays as you left it',
+      'if one has been removed or locked while the question was out, it changes nothing',
+      'the helper tries once to put the columns back',
+      'if putting them back fails too, the columns can stay as the answer set them, in part or in whole',
+      '`useKeepGroupedColumnsHidden`',
       'The change stays if the grid then refuses another part of the same answer',
       'With a controlled `columnVisibilityModel`, update it from `onColumnVisibilityModelChange`',
-      'The assistant panel does not list a change of columns',
+      'The assistant panel has no entry for showing or hiding columns',
+      'An app that imports `GridsayError` from `@gridsay/core`',
     ]) {
       expect(text).toContain(sentence);
+    }
+    for (const sentence of [
+      'Off unless you switch it on',
+      '`features: { columnVisibility: true }`',
+      'the helper tries once to put the columns back',
+      '`useKeepGroupedColumnsHidden`',
+      'An app that imports `GridsayError` from `@gridsay/core` upgrades `@gridsay/core` to 0.2.0 as well, or imports it from `@gridsay/mui-x-data-grid`.',
+    ]) {
+      expect(notes).toContain(sentence);
+    }
+    // Nothing says it is on by itself, or that the grid applies nothing after a failed write.
+    for (const said of [text, notes]) {
+      expect(said).not.toMatch(/With `apiRef`, a question can show|has no list of changes/);
+      expect(said).not.toContain('the grid applies nothing of that answer');
     }
   });
 
