@@ -179,7 +179,7 @@ From Gridsay, with the server's own `code` and `status`:
 | Error | Cause | Fix |
 |---|---|---|
 | 400 `invalid_request` | Gridsay could not read the request: the schema or state is too large or is not what the grid produces, or the question or `additionalContext` is too long. `error.detail` says which. | Forward the body unchanged from your route. Shorten the text, or leave sections out with `schema: { exclude: [...] }`. |
-| 413 `context_too_large` | The question, schema and state together are more than the assistant accepts. `error.detail` gives the size and the limit. | Leave sections out with `schema.exclude`, send fewer columns, shorter descriptions or fewer set values (`includeSetValues`). Not charged. |
+| 413 `context_too_large` | The question, schema and state together are more than the assistant accepts. Read `error.detail` for the limit you reached and what to shorten. | Leave sections out with `schema.exclude`, send fewer columns, shorter descriptions or fewer set values (`includeSetValues`). Not charged. |
 | 429 `rate_limited` | A limit on your key or your user was reached, or the assistant is busy. | Wait `error.retryAfter` seconds when it is set, then ask again. Not charged. |
 | 502 `upstream_unavailable` | The model service failed, or its answer did not fit your grid. | Ask again. If one question keeps failing, reword it. Not charged. |
 

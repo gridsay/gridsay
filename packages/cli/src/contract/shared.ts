@@ -43,7 +43,7 @@ export const API_KEY_PREFIX: Record<ApiKeyType, string> = {
   publishable: 'pk_gs_',
 };
 
-/** A key's tier: one answering tier, or `auto`, where a router picks one per question. */
+/** Auto chooses a tier for each question. */
 export const keyTierSchema = z.enum(['fast', 'standard', 'max', 'auto']);
 export type KeyTier = z.infer<typeof keyTierSchema>;
 
