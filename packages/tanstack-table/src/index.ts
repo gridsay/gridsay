@@ -2,6 +2,7 @@ import {
   CANNOT_APPLY_CODE,
   CONNECTION_FAILED,
   CONNECTION_FAILED_CODE,
+  type GridSnapshot,
   GridsayError,
   INVALID_ANSWER,
   type PromptData,
@@ -87,7 +88,14 @@ export const assistantColumn = {
 
 /** How long a table that owns its state outside TanStack (React state, say) has to take an answer. */
 const SETTLE_TIMEOUT = 1_000;
-const KEYS = ['columnFilters', 'globalFilter', 'sorting', 'grouping', 'rowSelection'] as const;
+const KEYS = [
+  'columnFilters',
+  'globalFilter',
+  'sorting',
+  'grouping',
+  'rowSelection',
+  'columnVisibility',
+] as const;
 
 function cannotApply(detail: string): never {
   throw new GridsayError(CANNOT_APPLY, { code: CANNOT_APPLY_CODE, detail });
@@ -132,8 +140,44 @@ function filterEntries(filters: StoredFilter[], or: boolean) {
   });
 }
 
+/** What the question sent: the columns it described and the table's snapshot. */
+type Sent = { columns: readonly ColumnInfo[]; grid: GridSnapshot };
+
+/**
+ * The live visibility map with the columns the answer hid or showed, against the hidden ones the
+ * question sent, changed. Other entries stay, so a column toggled meanwhile keeps its toggle.
+ * Undefined when the answer changes no column.
+ */
+function visibility(
+  table: AssistantTable,
+  hidden: readonly string[],
+  { columns, grid }: Sent,
+): TableSlices['columnVisibility'] {
+  if (!grid.accepts?.includes('hiddenColumns')) {
+    cannotApply('hiddenColumns: column visibility is off');
+  }
+  const described = new Set(columns.map((column) => column.id));
+  for (const id of hidden) {
+    if (!described.has(id)) cannotApply(`hiddenColumns: no column ${JSON.stringify(id)}`);
+  }
+  const was = new Set(grid.state?.hiddenColumns);
+  const now = new Set(hidden);
+  const changed = columns.filter((column) => was.has(column.id) !== now.has(column.id));
+  for (const { id, hideable } of changed) {
+    const verb = now.has(id) ? 'hidden' : 'shown';
+    if (!hideable) cannotApply(`hiddenColumns: column ${JSON.stringify(id)} cannot be ${verb}`);
+  }
+  if (changed.length === 0) return undefined;
+  // Hidden is `false`; shown is no entry. Built from entries so that any column id is an own key.
+  const shown = new Set(changed.filter(({ id }) => was.has(id)).map(({ id }) => id));
+  const live = table.store.get().columnVisibility ?? {};
+  const entries = Object.entries(live).filter(([id]) => !shown.has(id));
+  for (const { id } of changed) if (now.has(id)) entries.push([id, false]);
+  return Object.fromEntries(entries);
+}
+
 /** The state the answer sets, or a `CANNOT_APPLY` naming what the table cannot take. */
-function plan(table: AssistantTable, data: PromptData): TableSlices {
+function plan(table: AssistantTable, data: PromptData, sent: Sent): TableSlices {
   if (Object.keys(data.aggregation).length > 0) cannotApply('aggregation: not supported');
   if ('columns' in data.pivoting) cannotApply('pivoting: not supported');
   if (data.chart) cannotApply('chart: not supported');
@@ -180,6 +224,11 @@ function plan(table: AssistantTable, data: PromptData): TableSlices {
   }
   if (on.grouping) next.grouping = data.grouping.map((group) => group.column);
 
+  if (data.hiddenColumns !== undefined) {
+    const columnVisibility = visibility(table, data.hiddenColumns, sent);
+    if (columnVisibility) next.columnVisibility = columnVisibility;
+  }
+
   if (data.select > 0 && !on.selection) cannotApply('select: row selection is off');
   return next;
 }
@@ -190,6 +239,8 @@ function write(table: AssistantTable, slices: TableSlices) {
   if (slices.sorting) table.setSorting?.([...slices.sorting]);
   if (slices.grouping) table.setGrouping?.([...slices.grouping]);
   if (slices.rowSelection) table.setRowSelection?.({ ...slices.rowSelection });
+  const { columnVisibility } = slices;
+  if (columnVisibility) table.setColumnVisibility?.(() => ({ ...columnVisibility }));
 }
 
 /** The current value of each slice `keys` names, with the page and the expanded rows. */
@@ -201,6 +252,7 @@ function pick(table: AssistantTable, keys: TableSlices): TableSlices {
   if (keys.sorting) before.sorting = state.sorting ?? [];
   if (keys.grouping) before.grouping = state.grouping ?? [];
   if (keys.rowSelection) before.rowSelection = state.rowSelection ?? {};
+  if (keys.columnVisibility) before.columnVisibility = state.columnVisibility ?? {};
   if (state.pagination) before.pagination = state.pagination;
   if (state.expanded !== undefined) before.expanded = state.expanded;
   return before;
@@ -270,9 +322,10 @@ function firstRows(table: AssistantTable, count: number) {
 async function apply(
   table: AssistantTable,
   data: PromptData,
+  sent: Sent,
   live: () => boolean,
 ): Promise<TableSlices> {
-  const next = plan(table, data);
+  const next = plan(table, data, sent);
   const before = pick(table, { ...next, ...(data.select > 0 ? { rowSelection: {} } : {}) });
   try {
     write(table, next);
@@ -347,12 +400,13 @@ export function createTableAssistant(
       );
     }
     const columns = readColumns(table);
+    const grid = readSnapshot(table, columns);
     const body: PromptRequest = {
       query,
       context: JSON.stringify(readContext(columns)),
       conversationId,
       options: promptOptionsOf(options),
-      grid: readSnapshot(table, columns),
+      grid,
     };
     const init = {
       method: 'POST',
@@ -369,7 +423,7 @@ export function createTableAssistant(
     const data = await readResponse(response);
     stale();
     conversationId = data.conversationId;
-    const before = await apply(table, data, live);
+    const before = await apply(table, data, { columns, grid }, live);
     stale();
     last = before;
   }

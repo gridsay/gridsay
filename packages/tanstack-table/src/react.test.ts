@@ -3,7 +3,9 @@
 import type { PromptData } from '@gridsay/core';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import {
+  type ColumnVisibilityState,
   columnFilteringFeature,
+  columnVisibilityFeature,
   createFilteredRowModel,
   createSortedRowModel,
   rowSortingFeature,
@@ -37,6 +39,7 @@ const features = tableFeatures({
   rowSortingFeature,
   sortedRowModel: createSortedRowModel(),
 });
+const hiding = tableFeatures({ ...features, columnVisibilityFeature });
 const COLUMNS = [
   { id: 'name', accessorFn: (row: Row) => row.name },
   { id: 'price', accessorFn: (row: Row) => row.price },
@@ -54,7 +57,7 @@ const answer = (patch: Partial<PromptData> = {}): PromptData => ({
   ...patch,
 });
 
-let current: { assistant: TableAssistantState; ids: string[] } | undefined;
+let current: { assistant: TableAssistantState; ids: string[]; columns?: string[] } | undefined;
 let extra: Partial<TableAssistantOptions> = {};
 
 /** A table that holds its sorting in React state, as shadcn/ui's data table does. */
@@ -71,6 +74,29 @@ function Products() {
   });
   const assistant = useTableAssistant(table, { url: '/api/prompt', ...extra });
   current = { assistant, ids: table.getRowModel().rows.map((row) => row.id) };
+  return null;
+}
+
+/** The same table holding its column visibility in React state too. */
+function ProductsWithColumns() {
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
+  const table = useTable({
+    features: hiding,
+    columns: COLUMNS,
+    data: DATA,
+    getRowId: (row) => row.id,
+    defaultColumn: assistantColumn,
+    state: { sorting, columnVisibility },
+    onSortingChange: setSorting,
+    onColumnVisibilityChange: setColumnVisibility,
+  });
+  const assistant = useTableAssistant(table, { url: '/api/prompt', ...extra });
+  current = {
+    assistant,
+    ids: table.getRowModel().rows.map((row) => row.id),
+    columns: table.getVisibleLeafColumns().map((column) => column.id),
+  };
   return null;
 }
 
@@ -102,9 +128,9 @@ async function until(check: () => boolean) {
   }
 }
 
-async function render() {
+async function render(component = Products) {
   root = createRoot(document.createElement('div'));
-  root.render(createElement(Products));
+  root.render(createElement(component));
   await until(() => current !== undefined);
   return () => {
     if (!current) throw new Error('not rendered');
@@ -389,6 +415,23 @@ test('canUndo is false while a question is pending, and undo does nothing then',
     await until(() => !view().assistant.pending);
     expect(view().assistant.canUndo).toBe(true);
     await until(() => view().ids.join() === 'a,c,b');
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
+test('hides a column held in React state with the sorting, and undo puts both back', async () => {
+  const fetchSpy = reply(
+    ok(answer({ hiddenColumns: ['price'], sorting: [{ column: 'price', direction: 'desc' }] })),
+  );
+  const view = await render(ProductsWithColumns);
+  try {
+    expect(await view().assistant.ask('hide price, dearest first')).toBe(true);
+    await until(() => !view().assistant.pending);
+    expect(view().columns).toEqual(['name']);
+    expect(view().ids).toEqual(['b', 'c', 'a']);
+    expect(view().assistant.undo()).toBe(true);
+    await until(() => view().ids.join() === 'a,b,c' && view().columns?.join() === 'name,price');
   } finally {
     fetchSpy.mockRestore();
   }

@@ -1,5 +1,6 @@
 import type { ColumnContext, PromptData, PromptRequest } from '@gridsay/core';
 import {
+  type ColumnVisibilityState,
   columnFilteringFeature,
   columnGroupingFeature,
   constructTable,
@@ -33,7 +34,7 @@ import {
   UNEXPECTED_ERROR_CODE,
 } from './index';
 import { inferType } from './infer';
-import { column, features, makeTable, type Row, shown } from './test-table';
+import { column, features, makeTable, type Row, shown, withoutHiding } from './test-table';
 
 const DATA: Row[] = [
   {
@@ -246,6 +247,7 @@ describe('describing the table', () => {
     expect(bodyOf().grid).toEqual({
       table: 'tanstack-table',
       disabled: ['aggregation', 'pivoting', 'charts'],
+      accepts: ['hiddenColumns'],
       columns: { category: { options: OPTIONS } },
       state: {},
     });
@@ -684,6 +686,308 @@ describe('undo', () => {
     await expect(ask('by colour')).rejects.toThrow('That column does not exist.');
     await wait();
     expect(undo()).toBe(false);
+  });
+});
+
+describe('showing and hiding columns', () => {
+  const LEGACY_COLUMNS = [
+    { id: 'name', header: 'Name', accessorFn: (row: Row) => row.name },
+    {
+      id: 'category',
+      accessorFn: (row: Row) => row.category,
+      meta: {
+        assistant: {
+          type: 'singleSelect' as const,
+          options: OPTIONS,
+          description: 'Kind of product',
+        },
+      },
+    },
+    { id: 'price', accessorFn: (row: Row) => row.price, enableSorting: false },
+    { id: 'brand', accessorFn: (row: Row) => row.brand },
+  ];
+  // What 0.1.1 sends for that table, sorted by name and grouped by brand.
+  const LEGACY_BODY = [
+    '{"query":"hide the brand column","context":"[',
+    String.raw`{\"field\":\"brand\",\"type\":\"string\",\"allowedOperators\":[\"contains\",\"doesNotContain\",\"equals\",\"doesNotEqual\",\"startsWith\",\"endsWith\",\"isEmpty\",\"isNotEmpty\",\"isAnyOf\"]},`,
+    String.raw`{\"field\":\"name\",\"type\":\"string\",\"allowedOperators\":[\"contains\",\"doesNotContain\",\"equals\",\"doesNotEqual\",\"startsWith\",\"endsWith\",\"isEmpty\",\"isNotEmpty\",\"isAnyOf\"],\"headerName\":\"Name\"},`,
+    String.raw`{\"field\":\"category\",\"type\":\"singleSelect\",\"allowedOperators\":[\"is\",\"not\",\"isAnyOf\"],\"description\":\"Kind of product\"},`,
+    String.raw`{\"field\":\"price\",\"type\":\"number\",\"allowedOperators\":[\"=\",\"!=\",\">\",\">=\",\"<\",\"<=\",\"isEmpty\",\"isNotEmpty\",\"isAnyOf\"]}]",`,
+    '"options":{},"grid":{"table":"tanstack-table","disabled":["aggregation","pivoting","charts"],',
+    '"columns":{"category":{"options":[{"value":"LT","label":"Laptops"},{"value":"PH","label":"Phones"}]},"price":{"sortable":false}},',
+    '"state":{"sorting":[{"column":"name","direction":"desc"}],"grouping":[{"column":"brand"}]}}}',
+  ].join('');
+  const legacy = {
+    columns: LEGACY_COLUMNS,
+    data: DATA,
+    getRowId: (row: Row) => row.id,
+    defaultColumn: assistantColumn,
+  };
+  const initialState = { sorting: [{ id: 'name', desc: true }], grouping: ['brand'] };
+
+  test('a table that cannot show or hide a column sends what 0.1.1 sent, byte for byte', async () => {
+    const tables = [
+      constructTable({ features: withoutHiding, ...legacy, initialState }),
+      // Registered, but no column may hide: a hidden one is not sent either.
+      constructTable({
+        features,
+        ...legacy,
+        enableHiding: false,
+        initialState: { ...initialState, columnVisibility: { price: false } },
+      }),
+    ];
+    for (const table of tables)
+      await createTableAssistant(table, { url: '/x' }).ask('hide the brand column');
+    expect(sent.map((request) => request.init.body)).toEqual([LEGACY_BODY, LEGACY_BODY]);
+  });
+
+  test('an answer that shows or hides columns on a table that did not offer it is not applied', async () => {
+    replyWith(answer({ sorting: [{ column: 'name', direction: 'asc' }], hiddenColumns: [] }));
+    const tables = [
+      constructTable({ features: withoutHiding, ...legacy }),
+      constructTable({ features, ...legacy, enableHiding: false }),
+    ];
+    for (const table of tables) {
+      const error = await rejection(createTableAssistant(table, { url: '/x' }).ask('show all'));
+      expect(error).toMatchObject({
+        code: CANNOT_APPLY_CODE,
+        detail: 'hiddenColumns: column visibility is off',
+      });
+      expect(table.store.get().sorting).toEqual([]);
+    }
+  });
+
+  const helper = createColumnHelper<typeof features, Row>();
+  // `name` and `inStock` are locked; `actions` is not data, so it is never described.
+  const tableOf = (
+    options: Partial<Parameters<typeof constructTable<typeof features, Row>>[0]> = {},
+  ) =>
+    constructTable({
+      features,
+      columns: [
+        helper.accessor((row) => row.name, { id: 'name', enableHiding: false }),
+        helper.accessor((row) => row.category, { id: 'category' }),
+        helper.accessor((row) => row.price, { id: 'price' }),
+        helper.accessor((row) => row.brand, { id: 'brand' }),
+        helper.accessor((row) => row.inStock, { id: 'inStock', enableHiding: false }),
+        helper.display({ id: 'actions' }),
+      ],
+      data: DATA,
+      getRowId: (row) => row.id,
+      defaultColumn: assistantColumn,
+      initialState: {
+        columnVisibility: { brand: false, actions: false, name: false, inStock: true },
+      },
+      ...options,
+    });
+  const visibilityOf = (table: { store: { get: () => { columnVisibility?: object } } }) =>
+    table.store.get().columnVisibility;
+  const visible = (table: ReturnType<typeof tableOf>) =>
+    table.getVisibleLeafColumns().map((column) => column.id);
+
+  test('offers it, with the locked columns and the hidden ones in column order', async () => {
+    const { ask } = setup({}, tableOf());
+    await ask('q');
+    const { grid } = bodyOf();
+    expect(grid?.accepts).toEqual(['hiddenColumns']);
+    expect(grid?.columns).toEqual({ name: { hideable: false }, inStock: { hideable: false } });
+    expect(grid?.state).toEqual({ hiddenColumns: ['name', 'brand'] });
+  });
+
+  test('does not offer it past 500 hidden columns, more than Gridsay reads', async () => {
+    const ids = Array.from({ length: 501 }, (_, index) => `c${index}`);
+    const table = makeTable(
+      DATA,
+      ids.map((id) => column(id)),
+      {
+        initialState: { columnVisibility: Object.fromEntries(ids.map((id) => [id, false])) },
+      },
+    );
+    await setup({}, table).ask('q');
+    expect(bodyOf().grid).toEqual({
+      table: 'tanstack-table',
+      disabled: ['aggregation', 'pivoting', 'charts'],
+      state: {},
+    });
+  });
+
+  test('changes only the columns the answer hid or showed, then sends the new set', async () => {
+    replyWith(answer({ hiddenColumns: ['name', 'price'] }));
+    const table = tableOf();
+    const { ask } = setup({}, table);
+    await ask('show brand, hide price');
+    // `brand` shown is no entry, as TanStack has it; the locked, true and display entries stay.
+    expect(visibilityOf(table)).toEqual({
+      actions: false,
+      name: false,
+      inStock: true,
+      price: false,
+    });
+    expect(visible(table)).toEqual(['category', 'brand', 'inStock']);
+    await ask('and then');
+    expect(bodyOf(1).grid?.state?.hiddenColumns).toEqual(['name', 'price']);
+  });
+
+  test('shows every column that can hide, and a locked hidden column stays hidden', async () => {
+    replyWith(answer({ hiddenColumns: ['name'] }));
+    const table = tableOf();
+    await setup({}, table).ask('show all columns');
+    expect(visibilityOf(table)).toEqual({ actions: false, name: false, inStock: true });
+    expect(visible(table)).toEqual(['category', 'price', 'brand', 'inStock']);
+  });
+
+  test('may hide every column that can hide', async () => {
+    replyWith(answer({ hiddenColumns: ['name', 'category', 'price', 'brand'] }));
+    const table = tableOf();
+    await setup({}, table).ask('hide them all');
+    expect(visible(table)).toEqual(['inStock']);
+  });
+
+  test('writes through an external atom', async () => {
+    const owner = tableOf();
+    const table = tableOf({ atoms: { columnVisibility: owner.baseAtoms.columnVisibility } });
+    replyWith(answer({ hiddenColumns: ['name', 'brand', 'category'] }));
+    await setup({}, table).ask('hide category');
+    expect(owner.baseAtoms.columnVisibility.get()).toMatchObject({ category: false, brand: false });
+    expect(visible(table)).toEqual(['price', 'inStock']);
+  });
+
+  test('waits for state held outside the table, and undo puts it back', async () => {
+    let columnVisibility: ColumnVisibilityState = { name: false, brand: false };
+    const table = tableOf({
+      state: { columnVisibility },
+      onColumnVisibilityChange: (updater) => {
+        // Like React state: the new value reaches the table on a later render.
+        setTimeout(() => {
+          columnVisibility = functionalUpdate(updater, columnVisibility);
+          table.setOptions((prev) => ({ ...prev, state: { ...prev.state, columnVisibility } }));
+        }, 20);
+      },
+    });
+    replyWith(
+      answer({ hiddenColumns: ['name'], sorting: [{ column: 'price', direction: 'asc' }] }),
+    );
+    const { ask, undo } = setup({}, table);
+    await ask('show brand, cheapest first');
+    expect(visibilityOf(table)).toEqual({ name: false });
+    expect(shown(table)).toEqual(['p5', 'p3', 'p2', 'p4', 'p1']);
+    expect(undo()).toBe(true);
+    await wait(60);
+    expect(visibilityOf(table)).toEqual({ name: false, brand: false });
+    expect(table.store.get().sorting).toEqual([]);
+  });
+
+  test('a column the user toggles while the question waits keeps the toggle', async () => {
+    const late = held();
+    reply = () => late.response;
+    const table = tableOf();
+    const asked = setup({}, table).ask('hide category');
+    await wait();
+    table.getColumn('brand')?.toggleVisibility(true);
+    table.getColumn('price')?.toggleVisibility(false);
+    // The answer lists `brand` as hidden because it was when the question was sent.
+    late.send(json({ ok: true, data: answer({ hiddenColumns: ['name', 'brand', 'category'] }) }));
+    await asked;
+    expect(visible(table)).toEqual(['brand', 'inStock']);
+    expect(visibilityOf(table)).toMatchObject({ brand: true, price: false, category: false });
+  });
+
+  test('undo puts back the columns and the sorting together', async () => {
+    replyWith(
+      answer({
+        hiddenColumns: ['name', 'brand', 'price'],
+        sorting: [{ column: 'price', direction: 'desc' }],
+      }),
+    );
+    const table = tableOf();
+    const before = table.store.get().columnVisibility;
+    const { ask, undo } = setup({}, table);
+    await ask('hide price, dearest first');
+    expect(visible(table)).toEqual(['category', 'inStock']);
+    expect(undo()).toBe(true);
+    await wait();
+    expect(visibilityOf(table)).toEqual(before);
+    expect(table.store.get().sorting).toEqual([]);
+  });
+
+  test('an answer that leaves the columns alone, and its undo, keep what the user toggled', async () => {
+    replyWith(answer({ sorting: [{ column: 'price', direction: 'asc' }] }));
+    const table = tableOf();
+    const { ask, undo } = setup({}, table);
+    table.getColumn('brand')?.toggleVisibility(true);
+    await ask('cheapest first');
+    table.getColumn('category')?.toggleVisibility(false);
+    expect(undo()).toBe(true);
+    await wait();
+    expect(table.store.get().sorting).toEqual([]);
+    expect(visible(table)).toEqual(['price', 'brand', 'inStock']);
+  });
+
+  test('a column that grouping takes out of the table is not described, nor changed', async () => {
+    const table = tableOf({
+      groupedColumnMode: 'remove',
+      initialState: { grouping: ['brand'], columnVisibility: { brand: false, price: false } },
+    });
+    replyWith(answer({ grouping: [], hiddenColumns: [] }));
+    await setup({}, table).ask('ungroup, show all columns');
+    expect(contextOf().map((c) => c.field)).not.toContain('brand');
+    expect(bodyOf().grid?.state).toEqual({
+      grouping: [{ column: 'brand' }],
+      hiddenColumns: ['price'],
+    });
+    expect(visibilityOf(table)).toEqual({ brand: false });
+    expect(visible(table)).toEqual(['name', 'category', 'price', 'inStock', 'actions']);
+  });
+
+  const refused: [string, string[], string][] = [
+    ['an unknown column', ['name', 'brand', 'colour'], 'hiddenColumns: no column "colour"'],
+    [
+      'a column that is not data',
+      ['name', 'brand', 'actions'],
+      'hiddenColumns: no column "actions"',
+    ],
+    [
+      'hiding a locked column',
+      ['name', 'brand', 'inStock'],
+      'hiddenColumns: column "inStock" cannot be hidden',
+    ],
+    ['showing a locked column', [], 'hiddenColumns: column "name" cannot be shown'],
+  ];
+  test.each(refused)('refuses %s and changes nothing, undo included', async (_, hidden, detail) => {
+    replyWith(
+      answer({ sorting: [{ column: 'price', direction: 'asc' }] }),
+      answer({ hiddenColumns: hidden, sorting: [{ column: 'price', direction: 'desc' }] }),
+    );
+    const table = tableOf();
+    const assistant = createTableAssistant(table, { url: '/x' });
+    await assistant.ask('cheapest first');
+    const before = table.store.get();
+    expect(await rejection(assistant.ask('then this'))).toMatchObject({
+      message: CANNOT_APPLY,
+      code: CANNOT_APPLY_CODE,
+      detail,
+    });
+    expect(table.store.get().columnVisibility).toBe(before.columnVisibility);
+    expect(table.store.get().sorting).toEqual(before.sorting);
+    expect(assistant.canUndo).toBe(true);
+    expect(assistant.undo()).toBe(true);
+    await wait();
+    expect(table.store.get().sorting).toEqual([]);
+  });
+
+  test('puts the columns back when the table does not take another part of the answer', async () => {
+    const table = tableOf({ state: { sorting: [] }, onSortingChange: () => {} });
+    const before = table.store.get().columnVisibility;
+    replyWith(
+      answer({
+        hiddenColumns: ['name', 'brand', 'price'],
+        sorting: [{ column: 'price', direction: 'asc' }],
+      }),
+    );
+    expect(await rejection(setup({}, table).ask('hide price, cheapest first'))).toMatchObject({
+      detail: 'state: the table did not show the answer within 1 second',
+    });
+    expect(visibilityOf(table)).toEqual(before);
   });
 });
 
