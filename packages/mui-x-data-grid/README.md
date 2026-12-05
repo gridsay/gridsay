@@ -155,9 +155,10 @@ question cannot show or hide columns:
 - at least one column a question can change can be hidden.
 
 **Which columns a question can change.** The columns in the context the grid builds for the
-question, other than columns listed only as derived from another for pivoting, the grid's own
-columns (checkbox, grouping, row reordering, detail panel, tree data, formula row number) and
-`actions` columns. Set `hideable: false` on a column, as you do to take it out of the column menu
+question that are still in the grid when the question is asked, other than columns listed only as
+derived from another for pivoting, the grid's own columns (checkbox, grouping, row reordering,
+detail panel, tree data, formula row number), `actions` columns, and columns whose field is over
+255 characters, contains the pivot separator `>->`, or is `__proto__`. Set `hideable: false` on a column, as you do to take it out of the column menu
 and panel, and the helper never shows or hides it: "show all columns" leaves it hidden if it is.
 Every other column can be shown, including columns your app starts hidden, such as through
 `initialState`, and every column can be hidden. The lock holds for the helper's own changes: with
@@ -231,7 +232,10 @@ back fails too, the columns can stay as the answer set them, in part or in whole
   `getOptionLabel` once per option, each as a method of its column. If reading them throws, or the
   grid has left the page by the end of that read, the question is sent without a description and
   settles as MUI's resolver would; what was thrown is reported in the console. Nothing read from the
-  grid refuses a question. Column definitions whose getters or functions throw only sometimes,
+  grid refuses a question. With showing and hiding columns on, this holds for what is read before
+  the request: a `hideable` (or `type`) that throws then is reported, the description is kept, and
+  the question cannot show or hide columns; a column that cannot be read again when the answer
+  arrives makes that answer fail with `cannot_apply`. Column definitions whose getters or functions throw only sometimes,
   return different values on each call, or change the grid while being read are outside what the
   helper supports. A change that makes nothing fail, such as a prop that keeps its name but changes
   its meaning, is not noticed.

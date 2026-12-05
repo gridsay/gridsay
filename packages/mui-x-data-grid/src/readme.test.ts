@@ -241,6 +241,10 @@ describe('what the README must say', () => {
       'With a controlled `columnVisibilityModel`, update it from `onColumnVisibilityModelChange`',
       'The assistant panel has no entry for showing or hiding columns',
       'An app that imports `GridsayError` from `@gridsay/core`',
+      'still in the grid when the question is asked',
+      'whose field is over 255 characters, contains the pivot separator `>->`, or is `__proto__`',
+      'a `hideable` (or `type`) that throws then is reported, the description is kept, and the question cannot show or hide columns',
+      'a column that cannot be read again when the answer arrives makes that answer fail with `cannot_apply`',
     ]) {
       expect(text).toContain(sentence);
     }
@@ -249,6 +253,8 @@ describe('what the README must say', () => {
       '`features: { columnVisibility: true }`',
       'the helper tries once to put the columns back',
       '`useKeepGroupedColumnsHidden`',
+      'still in the grid when the question is asked',
+      'whose field is over 255 characters, contains the pivot separator `>->`, or is `__proto__`',
       'An app that imports `GridsayError` from `@gridsay/core` upgrades `@gridsay/core` to 0.2.0 as well, or imports it from `@gridsay/mui-x-data-grid`.',
     ]) {
       expect(notes).toContain(sentence);
