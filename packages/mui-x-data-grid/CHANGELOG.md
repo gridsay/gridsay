@@ -1,5 +1,21 @@
 # @gridsay/mui-x-data-grid
 
+## 1.2.0
+
+### Minor Changes
+
+- e08f880: Choose what questions may change. The `features` option now takes eight names, `filtering`, `sorting`, `grouping`, `aggregation`, `pivoting`, `selection`, `charts` and `columnVisibility`. An entry left out follows your key, `false` switches the ability off, and `true` asks for one your key allows only when asked. Your key's Off always wins, and an ability the grid cannot use is unaffected. The grid passes the question, context and optional conversation ID to the resolver. To choose features for subsequent questions, build a resolver with the new map.
+  
+  The entries set to `true` or `false` are sent as `options.features`. A known entry set to `undefined` counts as omitted. With no entries, this option adds nothing to the request. The same release updates the column limits sent in pivot mode. `columnVisibility: true` still lets questions show and hide columns, and is now sent as well. An unknown name or invalid value fails the question with `unexpected_error` before sending. Its `detail` names the entry. A getter that throws also fails the question, except that an unreadable `columnVisibility` flag is skipped as in 1.1.0. Other entries still apply.
+  
+  An app that imports `GridsayError` from `@gridsay/core` upgrades `@gridsay/core` to 0.3.0 as well, or imports it from `@gridsay/mui-x-data-grid`.
+
+### Patch Changes
+
+- a2685fc: Follow-up questions on a grid in pivot mode were declined: while pivoting, the grid shows every column as one that cannot be grouped or totalled, and the helper sent that instead of your own column limits, so a question that kept or added a pivot value was refused. While pivoting, the helper now sends the `groupable` and `aggregable` limits the grid has kept for each column (for a column added during the pivot, that column's own), and leaves them out if they cannot be read; a column update made during the pivot should restate `groupable` and `aggregable` if it wants them kept.
+- Updated dependencies [81829c1]
+  - @gridsay/core@0.3.0
+
 ## 1.1.0
 
 ### Minor Changes
