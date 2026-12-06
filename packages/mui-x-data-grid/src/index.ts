@@ -1,13 +1,14 @@
 import * as core from '@gridsay/core';
 import {
   CONNECTION_FAILED_CODE,
+  type Features,
   GridsayError,
   type PromptRequest,
   type RequestHeaders,
   type RequestOptions,
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
-import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
+import { featuresOf, promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
 import { Grid } from './boundary';
 import { type GridApi, gridWarning, type Visibility } from './grid';
 import { finish, oneAtATime, type PromptResolver, type Sent } from './queue';
@@ -47,10 +48,11 @@ export type PromptResolverOptions = {
   /** Your id for the end user. */
   referenceId?: string | undefined;
   /**
-   * Abilities that are off unless switched on. `columnVisibility: true` lets questions show and
+   * What questions may change, sent with each one: `false` switches an ability off, `true` asks for
+   * one your key allows only when asked. `columnVisibility: true` also lets questions show and
    * hide columns, on a grid that can take it (see the README).
    */
-  features?: { columnVisibility?: boolean | undefined } | undefined;
+  features?: Features | undefined;
 };
 
 /**
@@ -76,12 +78,16 @@ function hold(member: string, error: unknown): Held {
 
 const thrownOf = (held: Held): unknown => held.error?.deref() ?? held.text;
 
-/** Off when the flag cannot be read: the request is then what 1.0.0 sends. */
-function columnVisibilityOn(options: PromptResolverOptions): boolean {
+/**
+ * None when the map cannot be read, as 1.1.0 read it: the request is then what 1.0.0 sends. A map
+ * Gridsay would refuse fails the question.
+ */
+function featuresFrom(options: PromptResolverOptions): Features | undefined {
   try {
-    return options.features?.columnVisibility === true;
-  } catch {
-    return false;
+    return featuresOf(options.features);
+  } catch (error) {
+    if (error instanceof GridsayError) throw error;
+    return undefined;
   }
 }
 
@@ -98,7 +104,6 @@ function requestOptionsOf(options: PromptResolverOptions): RequestOptions {
 export function createPromptResolver(options: PromptResolverOptions): PromptResolver {
   const { url, apiRef } = options;
   const requestOptions = requestOptionsOf(options);
-  const promptOptions = promptOptionsOf(requestOptions);
   // Each part of the grid that fails is reported once per resolver, by the first question to meet
   // it (its owner), once that question has settled, whatever it ended in. The first question to
   // meet any failure prints the full warning; other owners print one short line per part.
@@ -162,14 +167,19 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     context: string,
     conversationId: string | undefined,
   ): Promise<Sent> {
+    const features = featuresFrom(options);
     // Your `headers` and `getToken` first: the grid is described after them, with nothing awaited
     // between the description and the request.
     const headers = await requestHeaders(requestOptions);
-    const body: PromptRequest = { context: boundedContext(context), query, options: promptOptions };
+    const body: PromptRequest = {
+      context: boundedContext(context),
+      query,
+      options: promptOptionsOf(requestOptions, features),
+    };
     if (conversationId !== undefined) body.conversationId = conversationId;
     let visibility: Visibility | undefined;
     // The context the request posts, only when showing and hiding columns is switched on.
-    const offer = columnVisibilityOn(options) ? body.context : undefined;
+    const offer = features?.columnVisibility === true ? body.context : undefined;
     // Only while the grid is in the document; found detached at any access, the description is
     // dropped and the question goes out as from the grid's own resolver.
     if (grid?.connected()) {

@@ -31,7 +31,7 @@ With every question, the resolver posts to your `url`:
   aggregation and pivot. With showing and hiding columns switched on (see
   [below](#showing-and-hiding-columns)), also, of the columns a question can show or hide, those
   set to `hideable: false` and those hidden now;
-- `additionalContext`, `privateMode` and `referenceId`, when you set them;
+- `additionalContext`, `privateMode`, `referenceId` and the entries of `features`, when you set them;
 - in the headers: always `content-type: application/json` (your own `headers` can replace it),
   then your own `headers`, `x-api-key` when you set `publishableKey`, and
   `Authorization: Bearer …` with the end user's token when you set `getToken`.
@@ -78,7 +78,7 @@ from the browser, pass that URL with a `publishableKey` and `getToken`; see
 | `publishableKey` | A publishable key, sent as `x-api-key`. For calling the gateway from the browser. |
 | `getToken` | Returns your end user's token, called for every request and sent as `Authorization: Bearer …`. If it throws or returns nothing (`null`, `undefined` or `''`, at once or from a promise), the prompt fails with "Sign in to use the assistant." (`unauthenticated_user`) and nothing is sent. |
 | `additionalContext`, `privateMode`, `referenceId` | Sent in the request's `options`, as the stock resolver sends them. |
-| `features` | Abilities that are off unless you switch them on. `{ columnVisibility: true }` lets questions show and hide columns; see [Showing and hiding columns](#showing-and-hiding-columns). |
+| `features` | What questions may change: `false` switches an ability off, `true` asks for one your key allows only when asked; see [Choosing what questions may change](#choosing-what-questions-may-change). `{ columnVisibility: true }` also lets questions show and hide columns; see [Showing and hiding columns](#showing-and-hiding-columns). |
 
 ## Errors
 
@@ -94,7 +94,7 @@ The helper's own failures, each code exported as `<NAME>_CODE` beside its senten
 | `code` | Sentence | When |
 |---|---|---|
 | `unauthenticated_user` | `UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route's own sentence) | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. |
-| `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw, or something failed unexpectedly while the helper prepared the request or the answer; the original is in `cause`. The user sees this sentence, never the text of what was thrown. |
+| `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw, or something failed unexpectedly while the helper prepared the request or the answer; the original is in `cause`. The user sees this sentence, never the text of what was thrown. Also every question while `features` holds an entry Gridsay would answer with a 400: a name it does not know, or a value that is not `true` or `false`. Nothing is sent, and `detail` names the entry, such as `features: unknown name "chart"`. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. |
@@ -133,6 +133,52 @@ An error from the gateway keeps the gateway's own code, `status`, `retryAfter` a
   difference is that with this helper the first prompt ends as successful instead of staying at
   "Processing…".
 
+## Choosing what questions may change
+
+Your key's settings in the Gridsay console decide what questions may change. `features` narrows or
+reopens that for the grid. Each entry is one ability:
+
+| Entry | A question may |
+|---|---|
+| `filtering` | change which rows pass the filters |
+| `sorting` | change the sort order |
+| `grouping` | group rows by a column |
+| `aggregation` | set totals for groups |
+| `pivoting` | make a pivot |
+| `selection` | select the first rows |
+| `charts` | fill the active chart |
+| `columnVisibility` | show and hide columns |
+
+- **An entry you leave out follows your key.** `false` switches the ability off for your users'
+  questions. `true` asks for an ability your key allows only when asked; for one that is already
+  on, it changes nothing.
+- **Your key's Off always wins**: `true` does not switch on what your key switches off.
+- **An ability the grid cannot use is unaffected by its entry.** `true` does not undo what you
+  switched off on the grid (such as `disableColumnSorting`), nor give it a chart when none is
+  active. Apart from `columnVisibility`, the helper describes the grid the same way with or
+  without `features`.
+- **`columnVisibility: true`** also lets questions show and hide columns (see
+  [below](#showing-and-hiding-columns)); without it, or with `false`, they cannot.
+
+Each question sends the entries set to `true` or `false`, as `options.features`, and nothing when
+there are none. The grid calls the resolver with the question alone, so there is no argument for
+one question; to change `features` for the questions that follow, build the resolver again with the
+new map, as `useMemo` does when its dependencies change. Here an orders grid never charts, and a
+switch of yours lets the next questions group rows, which this key allows only when asked:
+
+```tsx
+const [grouping, setGrouping] = useState(false); // your switch beside the grid sets it
+const onPrompt = useMemo(
+  () =>
+    createPromptResolver({
+      url: '/api/ai-assistant',
+      apiRef,
+      features: grouping ? { charts: false, grouping: true } : { charts: false },
+    }),
+  [apiRef, grouping],
+);
+```
+
 ## Showing and hiding columns
 
 Off unless you switch it on:
@@ -143,8 +189,8 @@ createPromptResolver({ url: '/api/ai-assistant', apiRef, features: { columnVisib
 
 A question can then show and hide columns: "hide the email column", "show the region column
 again", "only show name and amount", "show all columns". The helper offers it on a question when
-all of these hold; otherwise, and whenever it is switched off, it sends what 1.0.0 sends, and a
-question cannot show or hide columns:
+all of these hold; otherwise, and whenever it is switched off, it describes the grid as 1.0.0 does,
+and a question cannot show or hide columns:
 
 - you pass `apiRef`, the grid is in the document, and its settings and current view could be read;
 - the grid is not in pivot mode;
@@ -303,7 +349,7 @@ Entry points: `@gridsay/mui-x-data-grid` (ESM, with its type declarations) and
 
 `@gridsay/mui-x-data-grid` follows semver from its first major release. It pins `@gridsay/core`
 exactly. An app that imports `GridsayError` from `@gridsay/core` keeps that package at the version
-this one pins (0.2.0 for 1.1.0), or imports it from `@gridsay/mui-x-data-grid`.
+this one pins (0.3.0 for 1.2.0), or imports it from `@gridsay/mui-x-data-grid`.
 
 - **Codes are the contract; sentences are not.** Match on `error.code`. The sentences
   (`error.message`, and the exported `INVALID_ANSWER`, `CONNECTION_FAILED` and the others) are for
