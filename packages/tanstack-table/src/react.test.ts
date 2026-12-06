@@ -180,6 +180,28 @@ test('applies an answer to a table whose state React holds, and undoes it', asyn
   fetchSpy.mockRestore();
 });
 
+test('ask sends the question’s features over the page’s; a map Gridsay would refuse is the error', async () => {
+  extra = { features: { charts: false } };
+  const fetchSpy = reply(ok(answer()));
+  const view = await render();
+  try {
+    expect(await view().assistant.ask('by name', { features: { grouping: true } })).toBe(true);
+    const body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
+    expect(body.options).toEqual({ features: { charts: false, grouping: true } });
+    const wrong = JSON.parse('{"group":true}');
+    expect(await view().assistant.ask('by name', { features: wrong })).toBe(false);
+    await until(() => view().assistant.error !== null);
+    expect(view().assistant.error).toMatchObject({
+      message: INVALID_ANSWER,
+      code: UNEXPECTED_ERROR_CODE,
+      detail: 'features: unknown name "group"',
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
 test('gives the last error as a sentence, and clears it when the next question starts', async () => {
   let send = () => {};
   const seen = new Promise<void>((resolve) => {

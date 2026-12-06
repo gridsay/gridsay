@@ -742,28 +742,62 @@ describe('showing and hiding columns', () => {
     columnVisibility: { name: false, price: false },
   };
 
+  /** `body` as 0.2.0 sent it, with only `options.features` added. */
+  const withFeatures = (body: string, features: string) =>
+    body.replace('"options":{}', `"options":{"features":${features}}`);
+
   test('is off unless switched on, and a table that cannot sends what 0.1.1 sent, byte for byte', async () => {
-    const asked: [AssistantTable, Partial<TableAssistantOptions>][] = [
-      [constructTable({ features, ...legacy, initialState }), {}],
-      [constructTable({ features, ...legacy, initialState }), { features: {} }],
+    const asked: [AssistantTable, Partial<TableAssistantOptions>, string][] = [
+      [constructTable({ features, ...legacy, initialState }), {}, LEGACY_BODY],
+      [constructTable({ features, ...legacy, initialState }), { features: {} }, LEGACY_BODY],
+      [
+        constructTable({ features, ...legacy, initialState }),
+        { features: { columnVisibility: undefined } },
+        LEGACY_BODY,
+      ],
       [
         constructTable({ features, ...legacy, initialState }),
         { features: { columnVisibility: false } },
+        withFeatures(LEGACY_BODY, '{"columnVisibility":false}'),
       ],
-      [constructTable({ features: withoutHiding, ...legacy, initialState }), ON],
+      [
+        constructTable({ features: withoutHiding, ...legacy, initialState }),
+        ON,
+        withFeatures(LEGACY_BODY, '{"columnVisibility":true}'),
+      ],
       // Registered, but no column may hide: a hidden one is not sent either.
-      [constructTable({ features, ...legacy, enableHiding: false, initialState }), ON],
+      [
+        constructTable({ features, ...legacy, enableHiding: false, initialState }),
+        ON,
+        withFeatures(LEGACY_BODY, '{"columnVisibility":true}'),
+      ],
     ];
     for (const [table, options] of asked) {
       await createTableAssistant(table, { url: '/x', ...options }).ask('hide the brand column');
     }
-    expect(sent.map((request) => request.init.body)).toEqual(asked.map(() => LEGACY_BODY));
+    expect(sent.map((request) => request.init.body)).toEqual(asked.map(([, , body]) => body));
   });
 
   test('switched on, sends the columns that are hidden and those that cannot hide', async () => {
     const table = constructTable({ features, ...legacy, initialState });
     await createTableAssistant(table, { url: '/x', ...ON }).ask('hide the brand column');
-    expect(sent[0]?.init.body).toBe(OFFERED_BODY);
+    expect(sent[0]?.init.body).toBe(withFeatures(OFFERED_BODY, '{"columnVisibility":true}'));
+  });
+
+  test('a question’s columnVisibility over the page’s offers it, or not, for that question only', async () => {
+    const table = constructTable({ features, ...legacy, initialState });
+    const assistant = createTableAssistant(table, { url: '/x' });
+    await assistant.ask('hide the brand column', { features: { columnVisibility: true } });
+    expect(sent[0]?.init.body).toBe(withFeatures(OFFERED_BODY, '{"columnVisibility":true}'));
+    await assistant.ask('and the name column');
+    expect(bodyOf(1).grid?.accepts).toBeUndefined();
+    expect(bodyOf(1).options).toEqual({});
+    const on = createTableAssistant(constructTable({ features, ...legacy, initialState }), {
+      url: '/x',
+      ...ON,
+    });
+    await on.ask('hide the brand column', { features: { columnVisibility: false } });
+    expect(sent[2]?.init.body).toBe(withFeatures(LEGACY_BODY, '{"columnVisibility":false}'));
   });
 
   test('an answer that shows or hides columns on a question that did not offer it is not applied', async () => {
@@ -1396,6 +1430,57 @@ describe('putting the page and the open groups back', () => {
     expect(assistant.undo()).toBe(true);
     await wait();
     expect(table.atoms.expanded.get()).toEqual({});
+  });
+});
+
+describe('choosing what questions may change', () => {
+  test('sends the entries set, the question’s over the page’s, and reports the table as it is', async () => {
+    const { ask } = setup({ features: { charts: false, grouping: false, sorting: undefined } });
+    await ask('one');
+    await ask('two', { features: { grouping: true, filtering: false } });
+    await ask('three');
+    await setup().ask('four');
+    expect(bodyOf(0).options).toEqual({ features: { charts: false, grouping: false } });
+    expect(bodyOf(1).options).toEqual({
+      features: { charts: false, grouping: true, filtering: false },
+    });
+    expect(bodyOf(2).options).toEqual({ features: { charts: false, grouping: false } });
+    expect(bodyOf(3).options).toEqual({});
+    for (const index of [0, 1, 2]) expect(bodyOf(index).grid).toEqual(bodyOf(3).grid);
+  });
+
+  test('sends each of the eight names as it is', async () => {
+    const all = {
+      filtering: true,
+      sorting: false,
+      grouping: true,
+      aggregation: false,
+      pivoting: true,
+      selection: false,
+      charts: true,
+      columnVisibility: false,
+    };
+    await setup().ask('q', { features: all });
+    expect(bodyOf().options).toEqual({ features: all });
+  });
+
+  test('a map Gridsay would refuse fails the question, page or question, and sends nothing', async () => {
+    const page = setup({ features: JSON.parse('{"chart":false}') });
+    expect(await rejection(page.ask('q'))).toMatchObject({
+      message: INVALID_ANSWER,
+      code: UNEXPECTED_ERROR_CODE,
+      detail: 'features: unknown name "chart"',
+    });
+    const { ask } = setup();
+    const wrong = rejection(ask('q', { features: JSON.parse('{"charts":"no"}') }));
+    expect(await wrong).toBeInstanceOf(GridsayError);
+    expect(await wrong).toMatchObject({
+      code: UNEXPECTED_ERROR_CODE,
+      detail: 'features.charts: not true or false',
+    });
+    expect(sent).toHaveLength(0);
+    await ask('q');
+    expect(sent).toHaveLength(1);
   });
 });
 

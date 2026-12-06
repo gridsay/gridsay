@@ -212,7 +212,7 @@ A caller your route turns away gets status 401, code `unauthenticated_user` and 
 
 `useTableAssistant(table, options)` returns:
 
-- `ask(question)`: resolves `true` when the answer is on the table, `false` when it is not. Then `error` says why, except after `reset()`.
+- `ask(question, { features })`: resolves `true` when the answer is on the table, `false` when it is not. Then `error` says why, except after `reset()`. `features` is optional and applies to this question only; see Choosing what questions may change.
 - `undo()`: puts back what the last answer changed and returns `true`. It does nothing and returns `false` when there is nothing to undo, or while a question is pending. It undoes one answer; it does not stack. If a setter of your table throws, `undo()` throws the first error once the other setters have run, and can be called again.
 - `reset()`: starts a new conversation. The next question does not build on earlier ones, `undo` forgets, and the table stays as it is. It does not cancel a request already sent: Gridsay may still answer it, and charge for it. A question still waiting for its answer changes nothing on the table afterwards.
 - `canUndo`: true after an applied answer; a refusal leaves it as it was. It is `false` while a question is pending.
@@ -248,7 +248,7 @@ assistant.undo(); // false when there is nothing to undo, or while a question is
 | `additionalContext` | Extra text for the assistant about your table. |
 | `privateMode` | Sent to Gridsay as `options.privateMode`. |
 | `referenceId` | Your id for the end user. |
-| `features` | What questions may change beyond filters, sorting, grouping and selection, each off unless `true`. `{ columnVisibility: true }` lets them hide and show columns; see What an answer changes. |
+| `features` | What questions on this page may change: `false` switches an ability off, `true` asks for one your key allows only when asked; see Choosing what questions may change. `{ columnVisibility: true }` also lets them hide and show columns; see What an answer changes. |
 
 ## Errors
 
@@ -271,7 +271,7 @@ What the helper itself reports, with no request to blame:
 
 | `code` | When | Fix |
 |---|---|---|
-| `unexpected_error` | Something in your page threw: your `headers` function, or the table while it was being read (an accessor function with no `id` and no string header, say). `cause` holds it. A table that throws while taking the answer is `cannot_apply` instead, with the detail `state: the table threw on the answer`. | Fix what `cause` shows. |
+| `unexpected_error` | Something in your page threw: your `headers` function, or the table while it was being read (an accessor function with no `id` and no string header, say). `cause` holds it. A table that throws while taking the answer is `cannot_apply` instead, with the detail `state: the table threw on the answer`. Also a `features` entry Gridsay would answer with a 400: a name it does not know, or a value that is not `true` or `false`. Nothing is sent, and `detail` names the entry, such as `features: unknown name "chart"`. | Fix what `cause` or `detail` shows. |
 | `connection_failed` | The request did not complete: no network, or the connection broke while the answer was read. | Ask again. |
 | `not_json` | Your route answered with something that is not JSON, often because its path does not exist. `status` says which. | Check `url` and the route. |
 | `invalid_answer` | The response was not an answer the helper can read. | Return Gridsay's body and status from your route as they came. |
@@ -306,6 +306,42 @@ It never changes totals, pivots or charts: a question that needs one gets a sent
 - **TanStack's own grouped row model** does not group for the assistant; use `assistantGroupedRowModel()`.
 - **`groupedColumnMode: 'remove'`** takes a grouped column out of what is sent, so an answer that keeps that grouping is not applied, nor is one that groups by a column and also hides or shows it.
 
+## Choosing what questions may change
+
+Your key's settings in the Gridsay console decide what questions may change. `features` in the options narrows or reopens that for the page, and the second argument of `ask` for one question. Each entry is one ability:
+
+| Entry | A question may |
+|---|---|
+| `filtering` | change which rows pass the filters |
+| `sorting` | change the sort order |
+| `grouping` | group rows by a column |
+| `aggregation` | set totals for groups |
+| `pivoting` | make a pivot |
+| `selection` | select the first rows |
+| `charts` | set up a chart |
+| `columnVisibility` | hide and show columns |
+
+- **An entry you leave out follows your key.** `false` switches the ability off for your users' questions. `true` asks for an ability your key allows only when asked; for one that is already on, it changes nothing.
+- **Your key's Off always wins**: `true` does not switch on what your key switches off.
+- **An ability the table cannot use is unaffected by its entry.** This table never changes totals, pivots or charts, and `true` does not replace what What an answer changes lists for each part. Apart from `columnVisibility`, the helper describes the table to Gridsay the same way with or without `features`.
+- **A question's entries win over the page's**, for that question only.
+- **`columnVisibility: true`** also lets questions hide and show columns, as before; without it, or with `false`, they cannot.
+
+```js
+import { createTableAssistant } from '@gridsay/tanstack-table';
+
+// An orders page: questions here never select rows. `table` is your table.
+const assistant = createTableAssistant(table, {
+  url: '/api/tanstack-table',
+  features: { selection: false },
+});
+
+// Your key allows grouping only when a question asks for it: this one does.
+await assistant.ask('orders by country', { features: { grouping: true } });
+```
+
+The hook's `ask` takes the same second argument. Each question sends the entries set to `true` or `false`, as `options.features`, and nothing when there are none.
+
 ## Columns
 
 The assistant sees the columns that have an accessor. Display columns are not sent, and an answer that names one is not applied.
@@ -314,11 +350,11 @@ The assistant sees the columns that have an accessor. Display columns are not se
 - **`assistantColumn`** is `filterFn: assistantFilter`, `sortFn: assistantSort` and `sortUndefined: false`. Set it as `defaultColumn` or spread it into a column. If no column has the filter function, the helper warns once in the browser console.
 - **A column with its own `filterFn` or `sortFn` is left to you**, and so is one with `enableColumnFilter`, `enableSorting` or `enableGrouping` set to `false`. The assistant is told it cannot filter, sort or group by it.
 - **`meta.assistant`** is `{ type, description, options, examples }`, all optional. `type` is `string`, `number`, `date`, `dateTime`, `boolean` or `singleSelect`; without one it is read from the first 100 rows, and anything unclear is `string`. A `singleSelect` needs its `options`: values, or `{ value, label }`. `examples` are sent only when you set them: a list, or `true` for up to five values from the rows.
-- **What is sent**: your question, each column's id, header, type and description, which features are on, and the table's current sorting and grouping and the filters an answer set. When questions may hide and show columns (`features: { columnVisibility: true }` and a table that can), it also sends which columns are hidden and which cannot hide. A hidden column is sent like any other. Your rows are not sent, apart from the `examples` you ask for and the options you list.
+- **What is sent**: your question, each column's id, header, type and description, which features are on, the `features` entries you set, and the table's current sorting and grouping and the filters an answer set. When questions may hide and show columns (`features: { columnVisibility: true }` and a table that can), it also sends which columns are hidden and which cannot hide. A hidden column is sent like any other. Your rows are not sent, apart from the `examples` you ask for and the options you list.
 
 ## Versions
 
-Before 1.0 a breaking change raises the minor version. An app that imports `GridsayError` from `@gridsay/core` upgrades it to 0.2.0 as well, or imports it from `@gridsay/tanstack-table`, so that `instanceof` still matches.
+Before 1.0 a breaking change raises the minor version. An app that imports `GridsayError` from `@gridsay/core` upgrades it to 0.3.0 as well, or imports it from `@gridsay/tanstack-table`, so that `instanceof` still matches.
 
 ## Licence
 
