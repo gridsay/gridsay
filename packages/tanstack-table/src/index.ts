@@ -65,7 +65,10 @@ export type TableAssistant = {
    * back. After `reset()`, a part already applied stays, and so does a part whose setter throws
    * while it is taken back.
    */
-  ask: (question: string, options?: { features?: Features }) => Promise<void>;
+  ask: {
+    (question: string): Promise<void>;
+    (question: string, options: { features?: Features } | undefined): Promise<void>;
+  };
   /**
    * Puts back what the last answer changed, leaving the rest of the table as it is now.
    * Returns false, doing nothing, when there is nothing to undo or a question is pending. Throws
@@ -519,15 +522,20 @@ export function createTableAssistant(
       return last !== undefined && pending === 0;
     },
     // One question at a time, so a follow-up is read from the table after the previous answer is on it.
-    ask(question, asked) {
+    ask(question, asked?: { features?: Features }) {
       const own = generation;
       const live = () => own === generation;
-      const result = queue
-        .then(() => send(question, asked?.features, live))
-        .catch((cause: unknown) => {
-          if (cause instanceof GridsayError) throw cause;
-          throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
-        });
+      let dispatch: () => Promise<void>;
+      try {
+        const features = typeof asked === 'object' ? featuresOf(asked?.features) : undefined;
+        dispatch = () => send(question, features, live);
+      } catch (cause) {
+        dispatch = () => Promise.reject(cause);
+      }
+      const result = queue.then(dispatch).catch((cause: unknown) => {
+        if (cause instanceof GridsayError) throw cause;
+        throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
+      });
       queue = result.catch(() => undefined);
       pending += 1;
       return Promise.race([result, wire.tripped]).finally(() => {

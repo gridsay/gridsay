@@ -595,7 +595,7 @@ describe('what the README says about the table', () => {
     const text = squash(section('What an answer changes'));
     const on = 'features: { columnVisibility: true }';
     expect(text).toContain(
-      `| Hidden columns | \`${on}\` in the options, \`columnVisibilityFeature\`, and a column that can hide |`,
+      `| Hidden columns | \`${on}\` on the page or question, \`columnVisibilityFeature\`, and a column that can hide |`,
     );
     expect(text).toContain(`- **Hidden columns** are off unless you switch them on: \`${on}\``);
     expect(text).toContain('A column with `enableHiding: false` stays shown or hidden as it is');

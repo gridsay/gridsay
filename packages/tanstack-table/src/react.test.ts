@@ -202,6 +202,20 @@ test('ask sends the question’s features over the page’s; a map Gridsay would
   }
 });
 
+test('the hook’s ask works as an array callback', async () => {
+  const fetchSpy = reply(ok(answer()), ok(answer()));
+  try {
+    const view = await render();
+    expect(await Promise.all(['first', 'second'].map(view().assistant.ask))).toEqual([true, true]);
+    expect(fetchSpy.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).options)).toEqual([
+      {},
+      {},
+    ]);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});
+
 test('gives the last error as a sentence, and clears it when the next question starts', async () => {
   let send = () => {};
   const seen = new Promise<void>((resolve) => {

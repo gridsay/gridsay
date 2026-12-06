@@ -271,7 +271,7 @@ What the helper itself reports, with no request to blame:
 
 | `code` | When | Fix |
 |---|---|---|
-| `unexpected_error` | Something in your page threw: your `headers` function, or the table while it was being read (an accessor function with no `id` and no string header, say). `cause` holds it. A table that throws while taking the answer is `cannot_apply` instead, with the detail `state: the table threw on the answer`. Also a `features` entry Gridsay would answer with a 400: a name it does not know, or a value that is not `true` or `false`. Nothing is sent, and `detail` names the entry, such as `features: unknown name "chart"`. | Fix what `cause` or `detail` shows. |
+| `unexpected_error` | Something in your page threw: your `headers` function, or the table while it was being read (an accessor function with no `id` and no string header, say). `cause` holds it. A table that throws while taking the answer is `cannot_apply` instead, with the detail `state: the table threw on the answer`. Also a `features` entry Gridsay would answer with a 400: an unknown name, or a defined value other than `true` or `false`. Nothing is sent, and `detail` names the entry, such as `features: unknown name "chart"`. | Fix what `cause` or `detail` shows. |
 | `connection_failed` | The request did not complete: no network, or the connection broke while the answer was read. | Ask again. |
 | `not_json` | Your route answered with something that is not JSON, often because its path does not exist. `status` says which. | Check `url` and the route. |
 | `invalid_answer` | The response was not an answer the helper can read. | Return Gridsay's body and status from your route as they came. |
@@ -289,7 +289,7 @@ An answer sets filters, sorting, grouping, which columns are hidden, and the sel
 | Filters | `columnFilteringFeature` and `filteredRowModel`, and not `manualFiltering` |
 | Sorting | `rowSortingFeature` and `sortedRowModel`, or `manualSorting` |
 | Grouping | `columnGroupingFeature` and `assistantGroupedRowModel()`, or `manualGrouping` |
-| Hidden columns | `features: { columnVisibility: true }` in the options, `columnVisibilityFeature`, and a column that can hide |
+| Hidden columns | `features: { columnVisibility: true }` on the page or question, `columnVisibilityFeature`, and a column that can hide |
 | Top rows selected | `rowSelectionFeature`, and `enableRowSelection` not `false` |
 
 Whatever is missing is reported to Gridsay as switched off, and a question that needs it gets a sentence back.
@@ -298,7 +298,7 @@ It never changes totals, pivots or charts: a question that needs one gets a sent
 
 - **Filtering runs in the browser.** A table that filters on its server (`manualFiltering`) cannot be filtered by the assistant. With `manualSorting` or `manualGrouping` the assistant sets the sorting or grouping state, and fetching the rows in that order is your code.
 - **An answer is the whole filter.** It replaces the column filters, including any you set by hand, and clears a global filter, such as a search box. Every question sends the table's current sorting and grouping and the filters an earlier answer set, so a header click that sorts is part of the next question.
-- **Hidden columns** are off unless you switch them on: `features: { columnVisibility: true }` in the options of `useTableAssistant` or `createTableAssistant`. With `columnVisibilityFeature` registered and a column that can hide, a question can then hide and show columns: "hide the country column", "show all columns". Only the columns the answer hides or shows change, so a column the user hides or shows while the question waits stays as they left it. "Show all columns" shows every column the assistant sees that can hide, those your app hid at the start too, and a question may hide every column. A column with `enableHiding: false` stays shown or hidden as it is, and with `enableHiding: false` on the table no column changes. Undo after an answer that changed the columns puts them back as they were; after any other answer it leaves them alone.
+- **Hidden columns** are off unless you switch them on: `features: { columnVisibility: true }` on the page or in the second argument to `ask`. With `columnVisibilityFeature` registered and a column that can hide, a question can then hide and show columns: "hide the country column", "show all columns". Only the columns the answer hides or shows change, so a column the user hides or shows while the question waits stays as they left it. "Show all columns" shows every column the assistant sees that can hide, those your app hid at the start too, and a question may hide every column. A column with `enableHiding: false` stays shown or hidden as it is, and with `enableHiding: false` on the table no column changes. Undo after an answer that changed the columns puts them back as they were; after any other answer it leaves them alone.
 - **Render the visible columns**, with `getVisibleLeafColumns()` and `row.getVisibleCells()`: `getAllLeafColumns()` and `getAllCells()` show hidden columns too.
 - **Where questions cannot hide or show columns**: while more than 500 of the columns the assistant sees are hidden; while one of the columns the assistant sees whose id Gridsay keeps for grid controls, such as `__check__`, is hidden (such a column is never hidden or shown by a question); and when one of the columns the assistant sees is named `__proto__` and cannot hide.
 - **State you own** (React state passed as `state` with `onSortingChange`, say) must show the answer within one second. Otherwise the table is put back and `ask` rejects with `cannot_apply`.
@@ -321,7 +321,7 @@ Your key's settings in the Gridsay console decide what questions may change. `fe
 | `charts` | set up a chart |
 | `columnVisibility` | hide and show columns |
 
-- **An entry you leave out follows your key.** `false` switches the ability off for your users' questions. `true` asks for an ability your key allows only when asked; for one that is already on, it changes nothing.
+- **A question inherits any entry it omits from the page.** If the page omits it too, your key decides. An entry set to `undefined` counts as omitted. `false` switches the ability off for your users' questions. `true` asks for an ability your key allows only when asked; for one that is already on, it changes nothing.
 - **Your key's Off always wins**: `true` does not switch on what your key switches off.
 - **An ability the table cannot use is unaffected by its entry.** This table never changes totals, pivots or charts, and `true` does not replace what What an answer changes lists for each part. Apart from `columnVisibility`, the helper describes the table to Gridsay the same way with or without `features`.
 - **A question's entries win over the page's**, for that question only.
@@ -330,7 +330,7 @@ Your key's settings in the Gridsay console decide what questions may change. `fe
 ```js
 import { createTableAssistant } from '@gridsay/tanstack-table';
 
-// An orders page: questions here never select rows. `table` is your table.
+// On this orders page, selection is off by default. `table` is your table.
 const assistant = createTableAssistant(table, {
   url: '/api/tanstack-table',
   features: { selection: false },

@@ -78,19 +78,6 @@ function hold(member: string, error: unknown): Held {
 
 const thrownOf = (held: Held): unknown => held.error?.deref() ?? held.text;
 
-/**
- * None when the map cannot be read, as 1.1.0 read it: the request is then what 1.0.0 sends. A map
- * Gridsay would refuse fails the question.
- */
-function featuresFrom(options: PromptResolverOptions): Features | undefined {
-  try {
-    return featuresOf(options.features);
-  } catch (error) {
-    if (error instanceof GridsayError) throw error;
-    return undefined;
-  }
-}
-
 /** These options admit an explicit `undefined`; core's, as published, do not: such entries go. */
 function requestOptionsOf(options: PromptResolverOptions): RequestOptions {
   const result: RequestOptions = {};
@@ -167,7 +154,8 @@ export function createPromptResolver(options: PromptResolverOptions): PromptReso
     context: string,
     conversationId: string | undefined,
   ): Promise<Sent> {
-    const features = featuresFrom(options);
+    // In 1.1.0 an unreadable columnVisibility flag left visibility off.
+    const features = featuresOf(options.features, undefined, 'omit');
     // Your `headers` and `getToken` first: the grid is described after them, with nothing awaited
     // between the description and the request.
     const headers = await requestHeaders(requestOptions);

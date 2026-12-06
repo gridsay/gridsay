@@ -48,6 +48,7 @@ const ABILITIES: Record<keyof Features, true> = {
   columnVisibility: true,
 };
 const isAbility = (name: string): name is keyof Features => Object.hasOwn(ABILITIES, name);
+const abilityNames = Object.keys(ABILITIES).filter(isAbility);
 
 function refuse(detail: string): never {
   throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, detail });
@@ -61,14 +62,23 @@ function refuse(detail: string): never {
  * Not public: for the Gridsay table packages only, from `@gridsay/core/internal`. It may change
  * in any release; do not import it.
  */
-export function featuresOf(page?: Features, question?: Features): Features | undefined {
+export function featuresOf(page?: Features, question?: Features, unreadableVisibility?: 'omit') {
   const result: Features = {};
   for (const map of [page, question]) {
     // Untyped JavaScript may pass `null`, which 0.2.0 read as no map.
     if (map === undefined || map === null) continue;
     if (!isRecord(map)) refuse('features: not an object');
-    for (const [name, value] of Object.entries(map)) {
+    for (const name of Object.keys(map)) {
       if (!isAbility(name)) refuse(`features: unknown name ${JSON.stringify(name)}`);
+    }
+    for (const name of abilityNames) {
+      let value: unknown;
+      try {
+        value = map[name];
+      } catch (cause) {
+        if (name === 'columnVisibility' && unreadableVisibility === 'omit') continue;
+        throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
+      }
       if (value === undefined) continue;
       if (typeof value !== 'boolean') refuse(`features.${name}: not true or false`);
       result[name] = value;

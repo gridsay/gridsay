@@ -94,7 +94,7 @@ The helper's own failures, each code exported as `<NAME>_CODE` beside its senten
 | `code` | Sentence | When |
 |---|---|---|
 | `unauthenticated_user` | `UNAUTHENTICATED_USER`: "Sign in to use the assistant." (or your route's own sentence) | `getToken` threw or returned nothing (nothing was sent), or the response was a 401 whose body names no other code. The same code the gateway sends. |
-| `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw, or something failed unexpectedly while the helper prepared the request or the answer; the original is in `cause`. The user sees this sentence, never the text of what was thrown. Also every question while `features` holds an entry Gridsay would answer with a 400: a name it does not know, or a value that is not `true` or `false`. Nothing is sent, and `detail` names the entry, such as `features: unknown name "chart"`. |
+| `unexpected_error` | `INVALID_ANSWER`: "The assistant couldn't complete your request. Try again." | Your `headers` function threw, or something failed unexpectedly while the helper prepared the request or the answer; the original is in `cause`. The user sees this sentence, never the text of what was thrown. Also every question while `features` holds an entry Gridsay would answer with a 400: an unknown name, or a defined value other than `true` or `false`. Nothing is sent, and `detail` names the entry, such as `features: unknown name "chart"`. |
 | `connection_failed` | `CONNECTION_FAILED`: "The connection was interrupted. Try again." | The request got no answer, or the answer was cut off. |
 | `not_json` | `NOT_JSON`: "The assistant couldn't respond. Try again." | The response was not JSON (a 401 is `unauthenticated_user` instead). `status` 404 usually means `url` is wrong. |
 | `invalid_answer` | `INVALID_ANSWER` | The response was not an answer the helper can read, or an error without a sentence of its own. |
@@ -160,11 +160,14 @@ reopens that for the grid. Each entry is one ability:
 - **`columnVisibility: true`** also lets questions show and hide columns (see
   [below](#showing-and-hiding-columns)); without it, or with `false`, they cannot.
 
-Each question sends the entries set to `true` or `false`, as `options.features`, and nothing when
-there are none. The grid calls the resolver with the question alone, so there is no argument for
-one question; to change `features` for the questions that follow, build the resolver again with the
-new map, as `useMemo` does when its dependencies change. Here an orders grid never charts, and a
-switch of yours lets the next questions group rows, which this key allows only when asked:
+Each question sends its boolean entries in `options.features`. A known entry set to `undefined`
+counts as omitted. Without any entries, this option adds nothing to the request. If reading an
+entry throws, the question fails before sending. As in 1.1.0, an unreadable `columnVisibility`
+flag is skipped. Other entries still apply.
+
+The grid passes the question, context and optional conversation ID to the resolver. To choose
+features for subsequent questions, build a resolver with the new map. In this example, the orders
+grid keeps charts off. Turning on grouping requests it for the questions that follow.
 
 ```tsx
 const [grouping, setGrouping] = useState(false); // your switch beside the grid sets it
@@ -188,9 +191,8 @@ createPromptResolver({ url: '/api/ai-assistant', apiRef, features: { columnVisib
 ```
 
 A question can then show and hide columns: "hide the email column", "show the region column
-again", "only show name and amount", "show all columns". The helper offers it on a question when
-all of these hold; otherwise, and whenever it is switched off, it describes the grid as 1.0.0 does,
-and a question cannot show or hide columns:
+again", "only show name and amount", "show all columns". The helper offers column visibility only
+when all of these conditions hold.
 
 - you pass `apiRef`, the grid is in the document, and its settings and current view could be read;
 - the grid is not in pivot mode;

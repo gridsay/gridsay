@@ -784,6 +784,19 @@ describe('showing and hiding columns', () => {
     expect(sent[0]?.init.body).toBe(withFeatures(OFFERED_BODY, '{"columnVisibility":true}'));
   });
 
+  test('a visibility getter on the prototype sends the same offer', async () => {
+    class PageFeatures {
+      get columnVisibility() {
+        return true;
+      }
+    }
+    const table = constructTable({ features, ...legacy, initialState });
+    await createTableAssistant(table, { url: '/x', features: new PageFeatures() }).ask(
+      'hide the brand column',
+    );
+    expect(sent[0]?.init.body).toBe(withFeatures(OFFERED_BODY, '{"columnVisibility":true}'));
+  });
+
   test('a question’s columnVisibility over the page’s offers it, or not, for that question only', async () => {
     const table = constructTable({ features, ...legacy, initialState });
     const assistant = createTableAssistant(table, { url: '/x' });
@@ -1434,6 +1447,44 @@ describe('putting the page and the open groups back', () => {
 });
 
 describe('choosing what questions may change', () => {
+  test('ask works as an array callback and ignores the index', async () => {
+    const { ask } = setup();
+    await Promise.all(['first', 'second'].map(ask));
+    expect([bodyOf(0), bodyOf(1)].map(({ query, options }) => [query, options])).toEqual([
+      ['first', {}],
+      ['second', {}],
+    ]);
+  });
+
+  test('each queued question keeps the entries it had when asked', async () => {
+    const { ask } = setup();
+    const features = { grouping: false };
+    const first = ask('one', { features });
+    features.grouping = true;
+    await Promise.all([first, ask('two', { features })]);
+    expect([bodyOf(0).options?.features, bodyOf(1).options?.features]).toEqual([
+      { grouping: false },
+      { grouping: true },
+    ]);
+  });
+
+  test.each(['grouping', 'columnVisibility'])(
+    'an unreadable %s rejects before fetch',
+    async (name) => {
+      const cause = new Error('not ready');
+      const features = Object.defineProperty({ charts: false }, name, {
+        get() {
+          throw cause;
+        },
+      });
+      const { ask } = setup();
+      const error = await rejection(ask('q', { features }));
+      expect(error).toBeInstanceOf(GridsayError);
+      expect(error).toMatchObject({ code: UNEXPECTED_ERROR_CODE, cause });
+      expect(sent).toHaveLength(0);
+    },
+  );
+
   test('sends the entries set, the question’s over the page’s, and reports the table as it is', async () => {
     const { ask } = setup({ features: { charts: false, grouping: false, sorting: undefined } });
     await ask('one');

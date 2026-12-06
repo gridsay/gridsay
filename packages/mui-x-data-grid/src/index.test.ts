@@ -582,6 +582,17 @@ describe('showing and hiding columns', () => {
     expect(sent[0]?.init.body).toBe(withFeatures(OFFERED));
   });
 
+  test('a visibility getter on the prototype sends the same offer', async () => {
+    class PageFeatures {
+      get columnVisibility() {
+        return true;
+      }
+    }
+    mockFetch();
+    await ask(visibilityGrid().api, undefined, {}, { features: new PageFeatures() });
+    expect(sent[0]?.init.body).toBe(withFeatures(OFFERED));
+  });
+
   test.each<[string, Partial<PromptResolverOptions>, string]>([
     ['left out', {}, V1],
     ['given no entry', { features: {} }, V1],
@@ -746,6 +757,30 @@ describe('showing and hiding columns', () => {
     };
     await ask(visibilityGrid().api, ['name'], {}, { features });
     expect(sent[0]?.init.body).toBe(V1);
+    await ask(
+      visibilityGrid().api,
+      undefined,
+      {},
+      { features: Object.assign(features, { charts: false }) },
+    );
+    expect(sent[1]?.init.body).toBe(withFeatures(V1, '{"charts":false}'));
+  });
+
+  test('an unreadable grouping entry rejects before sending the question', async () => {
+    mockFetch();
+    const cause = new Error('not ready');
+    const onPrompt = resolver({
+      features: {
+        charts: false,
+        get grouping(): boolean {
+          throw cause;
+        },
+      },
+    });
+    const error = await onPrompt('q', CONTEXT).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({ code: 'unexpected_error', cause });
+    expect(sent).toHaveLength(0);
   });
 
   test('a model that cannot be copied whole when the answer comes: cannot_apply before any write', async () => {

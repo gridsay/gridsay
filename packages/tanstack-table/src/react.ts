@@ -17,7 +17,10 @@ export type TableAssistantState = {
    * Resolves false when it could not; `error` then says why, unless `reset()` was called before
    * the answer arrived.
    */
-  ask: (question: string, options?: { features?: Features }) => Promise<boolean>;
+  ask: {
+    (question: string): Promise<boolean>;
+    (question: string, options: { features?: Features } | undefined): Promise<boolean>;
+  };
   /**
    * Puts back what the last answer changed. Returns false, doing nothing, when there is nothing to
    * undo or a question is pending.
