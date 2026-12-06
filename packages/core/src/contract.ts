@@ -13,6 +13,22 @@ export type ColumnContext = {
   [key: string]: unknown;
 };
 
+/**
+ * What a question may change, one entry per ability. An entry left out follows your key; `false`
+ * switches the ability off; `true` asks for one your key allows only when asked. The key's Off
+ * always wins, and an ability the table cannot use is unaffected.
+ */
+export type Features = {
+  filtering?: boolean | undefined;
+  sorting?: boolean | undefined;
+  grouping?: boolean | undefined;
+  aggregation?: boolean | undefined;
+  pivoting?: boolean | undefined;
+  selection?: boolean | undefined;
+  charts?: boolean | undefined;
+  columnVisibility?: boolean | undefined;
+};
+
 export type PromptOptions = {
   /** Store counters only, never the query or the response. */
   privateMode?: boolean;
@@ -21,6 +37,8 @@ export type PromptOptions = {
     /** Your id for the end user. Used to count monthly active users. */
     referenceId?: string;
   };
+  /** The entries set to `true` or `false`; left out when there are none. */
+  features?: Features;
 };
 
 export type AggregationFunction = 'avg' | 'sum' | 'min' | 'max' | 'size';

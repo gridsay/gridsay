@@ -1,7 +1,8 @@
-import type { PromptOptions } from './contract';
+import type { Features, PromptOptions } from './contract';
 import { GridsayError } from './error';
 import {
   INVALID_ANSWER,
+  isRecord,
   UNAUTHENTICATED_USER,
   UNAUTHENTICATED_USER_CODE,
   UNEXPECTED_ERROR_CODE,
@@ -21,18 +22,59 @@ export type RequestOptions = {
 };
 
 /**
- * The `options` of the prompt body, from the helper's options.
+ * The `options` of the prompt body, from the helper's options and the question's `featuresOf`.
  *
  * Not public: for the Gridsay table packages only, from `@gridsay/core/internal`. It may change
  * in any release; do not import it.
  */
-export function promptOptionsOf(options: RequestOptions): PromptOptions {
+export function promptOptionsOf(options: RequestOptions, features?: Features): PromptOptions {
   const { additionalContext, privateMode, referenceId } = options;
   const promptOptions: PromptOptions = {};
   if (additionalContext !== undefined) promptOptions.additionalContext = additionalContext;
   if (privateMode !== undefined) promptOptions.privateMode = privateMode;
   if (referenceId !== undefined) promptOptions.metadata = { referenceId };
+  if (features !== undefined) promptOptions.features = features;
   return promptOptions;
+}
+
+const ABILITIES: Record<keyof Features, true> = {
+  filtering: true,
+  sorting: true,
+  grouping: true,
+  aggregation: true,
+  pivoting: true,
+  selection: true,
+  charts: true,
+  columnVisibility: true,
+};
+const isAbility = (name: string): name is keyof Features => Object.hasOwn(ABILITIES, name);
+
+function refuse(detail: string): never {
+  throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, detail });
+}
+
+/**
+ * The `features` of one question: the page's entries with the question's over them, `true` and
+ * `false` only; undefined when none is left. A map Gridsay would answer with a 400 (an unknown
+ * name, a value that is not a boolean) throws `UNEXPECTED_ERROR_CODE`, `detail` naming the entry.
+ *
+ * Not public: for the Gridsay table packages only, from `@gridsay/core/internal`. It may change
+ * in any release; do not import it.
+ */
+export function featuresOf(page?: Features, question?: Features): Features | undefined {
+  const result: Features = {};
+  for (const map of [page, question]) {
+    // Untyped JavaScript may pass `null`, which 0.2.0 read as no map.
+    if (map === undefined || map === null) continue;
+    if (!isRecord(map)) refuse('features: not an object');
+    for (const [name, value] of Object.entries(map)) {
+      if (!isAbility(name)) refuse(`features: unknown name ${JSON.stringify(name)}`);
+      if (value === undefined) continue;
+      if (typeof value !== 'boolean') refuse(`features.${name}: not true or false`);
+      result[name] = value;
+    }
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 const named = (headers: RequestHeaders, name: string) =>
