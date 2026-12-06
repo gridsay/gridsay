@@ -76,6 +76,7 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
     },
     rootElementRef: { current: root },
   };
+  keepAside(api, new Map<string, Column>());
   // The defaults @mui/x-data-grid-premium 9.18.0 fills in for every grid.
   const defaults = {
     disableColumnFilter: false,
@@ -92,6 +93,10 @@ export function fakeGrid(rootProps: Record<string, unknown> = {}) {
   });
   return { api, grid };
 }
+
+/** What the grid keeps while pivoting: the columns as the app defined them (not in `GridApi`). */
+export const keepAside = (api: GridApi, columns: unknown) =>
+  Object.assign(api.state.pivoting, { initialColumns: columns });
 
 export const column = (field: string, extra: Omit<Column, 'field'> = {}): Column => ({
   field,

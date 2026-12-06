@@ -115,13 +115,42 @@ function readOptions(grid: Grid, column: Column, field: string): Option[] {
   return options;
 }
 
+/** While pivoting: the app's own limits the grid's columns then hide, when they could be read. */
+type PivotSources = { limits: ReturnType<Grid['pivotSourceLimits']> };
+/** The flags the grid sets to false on every column while pivoting. */
+const overridden = (flag: string): flag is 'groupable' | 'aggregable' =>
+  flag === 'groupable' || flag === 'aggregable';
+
+/**
+ * One of a column's flags. While pivoting, `groupable` and `aggregable` are as the grid kept them
+ * aside; a column it did not keep (one added during the pivot) gives its own, and nothing is read
+ * when what it kept cannot be.
+ */
+function limitOf(
+  grid: Grid,
+  column: Column,
+  field: string,
+  flag: 'filterable' | 'sortable' | 'groupable' | 'pivotable' | 'aggregable',
+  pivot: PivotSources | undefined,
+): unknown {
+  if (!pivot || !overridden(flag)) return at(grid, column, flag);
+  if (!pivot.limits) return undefined;
+  const kept = pivot.limits.get(field);
+  return kept ? kept[flag] : at(grid, column, flag);
+}
+
 /** Copies what the description needs from one column, reading each property once. */
-function copyColumn(grid: Grid, column: Column, field: string): Copied | undefined {
+function copyColumn(
+  grid: Grid,
+  column: Column,
+  field: string,
+  pivot?: PivotSources,
+): Copied | undefined {
   if (isGenerated(field) || field.length > 255) return undefined;
   const type = at(grid, column, 'type');
   const limits: GridColumnLimits = {};
   for (const flag of ['filterable', 'sortable', 'groupable', 'pivotable', 'aggregable'] as const) {
-    if (at(grid, column, flag) === false) limits[flag] = false;
+    if (limitOf(grid, column, field, flag, pivot) === false) limits[flag] = false;
   }
   const available = at(grid, column, 'availableAggregationFunctions');
   if (Array.isArray(available)) {
@@ -266,12 +295,15 @@ function readFilters(
  * The grid's current view, or undefined when part of it cannot be read: a partial state would
  * tell the server the missing part is empty, so it is left out whole.
  */
-function readState(grid: Grid, operators: Map<string, Operator[]>): State | undefined {
+function readState(
+  grid: Grid,
+  operators: Map<string, Operator[]>,
+  active: boolean | undefined,
+): State | undefined {
   const filter = grid.filterModel();
   const sortModel = grid.sortModel();
   const rowGrouping = grid.rowGroupingModel();
   const aggregation = grid.aggregationModel();
-  const active = grid.pivotActive();
   const model = active ? grid.pivotModel() : undefined;
   if (!filter || !sortModel || !rowGrouping || !aggregation || active === undefined)
     return undefined;
@@ -370,6 +402,8 @@ export function readSnapshot(
   if (on) disabled.push(...switchedOff(on));
   if (grid.activeChart() === '') disabled.push('charts');
 
+  const active = grid.pivotActive();
+  const pivot = active ? { limits: grid.pivotSourceLimits() } : undefined;
   // The app's column definitions, read once, inside the gate, into plain copies: a throw there, or
   // the grid gone by the end of that read, and nothing is described.
   const live: Live[] = [];
@@ -378,12 +412,12 @@ export function readSnapshot(
     return list.flatMap((column) => {
       const field = at(grid, column, 'field');
       if (typeof field !== 'string') return [];
-      const copy = copyColumn(grid, column, field);
+      const copy = copyColumn(grid, column, field, pivot);
       if (context !== undefined) live.push(liveColumn(grid, column, field, copy));
       return copy ?? [];
     });
   });
-  const state = readState(grid, new Map(copied.map((c) => [c.field, c.operators])));
+  const state = readState(grid, new Map(copied.map((c) => [c.field, c.operators])), active);
   // Only with the grid's settings read, the view sent and out of pivot mode (the state has a pivot
   // only then). Otherwise the request is exactly 1.0.0's.
   const visibility =

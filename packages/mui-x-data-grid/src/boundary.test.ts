@@ -110,7 +110,15 @@ function testGrid(kind: Kind, ...faults: Fault[]) {
     sorting: { sortModel: [] as unknown[] },
     rowGrouping: { model: [] as string[] },
     aggregation: { model: {} as Record<string, string> },
-    pivoting: { active: false, model: { columns: [], rows: [], values: [] } },
+    pivoting: {
+      active: false,
+      model: { columns: [], rows: [], values: [] },
+      initialColumns: new Map([
+        ['country', {}],
+        ['amount', {}],
+        ['status', {}],
+      ]),
+    },
     chartsIntegration: { activeChartId: '' },
     rows: { loading: false },
     columns: { columnVisibilityModel: {} as Record<string, boolean> },

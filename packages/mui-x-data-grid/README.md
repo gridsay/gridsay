@@ -204,7 +204,8 @@ back fails too, the columns can stay as the answer set them, in part or in whole
   (`disableColumnFilter`, `disableColumnSorting`, `disableRowGrouping`, `disableAggregation`,
   `disablePivoting`, `rowSelection`, `rowGroupingColumnMode`, `dataSource`,
   `disableColumnSelector`) and its state (filters, sorting, row grouping, aggregation, pivot mode
-  and model, the active chart, whether rows are loading, the column visibility model), your column
+  and model, the column definitions it keeps aside while pivoting, the active chart, whether rows
+  are loading, the column visibility model), your column
   definitions and functions (`valueOptions`, `getOptionValue`, `getOptionLabel`, and what they
   return), and each of the helper's own steps on it (subscribing to its events, leaving pivot mode,
   keeping a chart's aggregation, selecting the top rows, showing and hiding columns). The one
@@ -261,6 +262,9 @@ back fails too, the columns can stay as the answer set them, in part or in whole
   pass the filters and are not group rows, even inside a collapsed group, where MUI's selects the
   first visible rows, a group row included. The answer it returns, and the grid stores in the
   conversation, has `select: -1` in place of the number asked for.
+- While pivoting, the helper sends the `groupable` and `aggregable` limits the grid has kept for
+  each column; a column update made during the pivot should restate `groupable` and `aggregable`
+  if it wants them kept.
 - A chart's aggregation that you change by hand within half a second of an answer that set it is
   put back to the answer's.
 - **Showing and hiding columns.** The change stays if the grid then refuses another part of the

@@ -1,7 +1,7 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { Grid } from './boundary';
-import { column, fakeGrid } from './fake-grid';
-import type { GridApi } from './grid';
+import { column, fakeGrid, keepAside } from './fake-grid';
+import type { Column, GridApi } from './grid';
 import { boundedContext, readSnapshot } from './snapshot';
 import { gridSnapshotSchema } from './snapshot-schema';
 
@@ -181,6 +181,7 @@ test('sends an active pivot instead of its grouping', () => {
       values: [{ field: 'revenue', aggFunc: 'sum' }],
     },
   };
+  keepAside(api, new Map());
   api.state.rowGrouping.model = ['country'];
   api.state.aggregation.model = { revenue: 'sum' };
   api.state.sorting.sortModel = [{ field: '__row_group_by_columns_group_country__', sort: 'asc' }];
@@ -201,6 +202,7 @@ test('columns and sorts the grid names after cell values when pivoting are not d
     column('row-alpha>->amount', { sortable: false }),
     column('row-beta>->amount', { sortable: false }),
   ];
+  keepAside(api, new Map([['amount', column('amount', { aggregable: false })]]));
   api.state.pivoting.active = true;
   api.state.pivoting.model = {
     columns: [{ field: 'id' }],
@@ -278,4 +280,77 @@ test("an option in MUI's context leaves only when its value is text, a number or
     { value: 'v1', label: 'Kept' },
     { value: true, label: 'Yes' },
   ]);
+});
+
+describe('while pivoting', () => {
+  /** As the grid shows them while pivoting: every column with its own overrides. */
+  const pivoted = (columns: Column[]) =>
+    columns.map((c) => ({ ...c, groupable: false, aggregable: false, hideable: false }));
+  const APP = [
+    column('country'),
+    column('amount', { type: 'number', availableAggregationFunctions: ['sum', 'avg'] }),
+    column('quantity', { type: 'number' }),
+    column('paid', { type: 'boolean', sortable: false }),
+    column('note', { aggregable: false, groupable: false, filterable: false }),
+  ];
+  const pivotGrid = () => {
+    const { api, grid } = fakeGrid();
+    api.state.chartsIntegration.activeChartId = 'main';
+    grid.columns = [...pivoted(APP), column('open>->amount', { aggregable: false })];
+    api.state.pivoting = {
+      active: true,
+      model: {
+        rows: [{ field: 'country' }],
+        columns: [],
+        values: [{ field: 'amount', aggFunc: 'sum' }],
+      },
+    };
+    keepAside(api, new Map(APP.map((c) => [c.field, c])));
+    return api;
+  };
+
+  test("groupable and aggregable are the app's, not the grid's pivot-mode false", () => {
+    expect(snapshotOf(pivotGrid()).columns).toEqual({
+      amount: { aggregationFunctions: ['sum', 'avg'] },
+      paid: { sortable: false },
+      note: { filterable: false, groupable: false, aggregable: false },
+    });
+    // Out of pivot mode, the same columns as the app wrote them describe the same limits.
+    const { api, grid } = fakeGrid();
+    api.state.chartsIntegration.activeChartId = 'main';
+    grid.columns = APP;
+    expect(snapshotOf(api).columns).toEqual(snapshotOf(pivotGrid()).columns);
+  });
+
+  test('a column added during the pivot, which the grid did not keep aside, gives its own limits', () => {
+    const api = pivotGrid();
+    // As `updateColumns` adds it while pivoting: shown with its own flags, not kept aside.
+    const added = column('added', {
+      type: 'number',
+      sortable: false,
+      groupable: false,
+      aggregable: false,
+    });
+    api.getAllColumns = () => [...pivoted(APP), added];
+    expect(snapshotOf(api).columns?.added).toEqual({
+      sortable: false,
+      groupable: false,
+      aggregable: false,
+    });
+  });
+
+  test("with the app's definitions unreadable, those two are left out and the rest is sent", () => {
+    const api = pivotGrid();
+    keepAside(api, 'moved');
+    const failures: string[] = [];
+    const grid = new Grid(api, (failure) => failures.push(failure.member));
+    const snapshot = readSnapshot(grid, grid.columns(), grid.switches()).snapshot;
+    expect(snapshot.columns).toEqual({
+      amount: { aggregationFunctions: ['sum', 'avg'] },
+      paid: { sortable: false },
+      note: { filterable: false },
+    });
+    expect(snapshot.state?.pivoting).toBeDefined();
+    expect(failures).toEqual(['state.pivoting.initialColumns']);
+  });
 });

@@ -24,6 +24,7 @@ export const MEMBERS = [
   'state.aggregation.model',
   'state.pivoting.active',
   'state.pivoting.model',
+  'state.pivoting.initialColumns',
   'state.chartsIntegration.activeChartId',
   'state.rows.loading',
   'state.columns.columnVisibilityModel',
@@ -409,6 +410,26 @@ export class Grid {
       }
     });
     return set ? undefined : { thrown };
+  }
+
+  /**
+   * While pivoting, the app's own `groupable` and `aggregable` by field, from the column
+   * definitions the grid keeps aside: the columns it shows then have both set to false.
+   */
+  pivotSourceLimits(): Map<string, { groupable: unknown; aggregable: unknown }> | undefined {
+    return this.use('state.pivoting.initialColumns', (api) => {
+      const limits = new Map<string, { groupable: unknown; aggregable: unknown }>();
+      // Not in `GridApi`, so that a patch release leaves its type as it was. A Map, from this
+      // realm or another: anything else throws here.
+      const columns: unknown = Reflect.get(api.state.pivoting, 'initialColumns');
+      Reflect.apply(Map.prototype.forEach, columns, [
+        (column: unknown, field: unknown) => {
+          const { groupable, aggregable } = record(column, 'a pivot source column');
+          limits.set(string(field, 'a pivot source column'), { groupable, aggregable });
+        },
+      ]);
+      return limits;
+    })?.value;
   }
 
   /** The active chart's id, `''` for none. */
