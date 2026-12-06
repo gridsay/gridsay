@@ -32,6 +32,7 @@ Show `message` to your user. Tell failures apart by `code`, never by `message`: 
 | `UNAUTHENTICATED_USER`, `CONNECTION_FAILED`, `NOT_JSON`, `INVALID_ANSWER` | The sentences the helpers reject with when the gateway did not send its own. |
 | `UNAUTHENTICATED_USER_CODE`, `CONNECTION_FAILED_CODE`, `NOT_JSON_CODE`, `INVALID_ANSWER_CODE`, `UNEXPECTED_ERROR_CODE`, `CANNOT_APPLY_CODE` | The helpers' own codes, exported as `<NAME>_CODE`. `UNAUTHENTICATED_USER_CODE` is also the gateway's own code for the same thing, so one check covers both. |
 | `RequestOptions`, `RequestHeaders` | The options every helper takes: `headers`, `publishableKey`, `getToken`, `additionalContext`, `privateMode`, `referenceId`. `getToken` returns the user's token, or nothing (`null` or `undefined`, at once or from a promise) when they are signed out. |
+| `Features` | What a question may change: one optional `true` or `false` per ability (`filtering`, `sorting`, `grouping`, `aggregation`, `pivoting`, `selection`, `charts`, `columnVisibility`). The `features` option of `@gridsay/tanstack-table` and `@gridsay/mui-x-data-grid`, sent as `options.features`. |
 | `PromptRequest`, `PromptData`, `GridSnapshot`, `AgGridPromptRequest`, `AgGridPromptData`, … | The types of the requests and answers. |
 
 ## The helpers' own failures

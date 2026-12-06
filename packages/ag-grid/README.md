@@ -204,6 +204,7 @@ A 401 from your own route has status 401 and code `unauthenticated_user`, unless
 
 - **Every question reads the grid again**: its schema and state, so manual changes and follow-ups are seen. On a very wide grid a follow-up may see only the latest exchange.
 - **One question at a time.** `ask` and `undo` run in call order.
+- **A question changes only what the schema offers.** Gridsay checks each answer against the schema, and lists the sections the schema leaves out in `propertiesToIgnore`, so `setState` leaves them as they are. To keep the questions on a page from changing the sort, for example, leave it out with `schema: { exclude: ['sort'] }`. This is how a page narrows what questions may change on AG Grid; this package has no `features` option.
 - **An answer that changes nothing leaves the grid alone.** `setState` is not called, and `explanation` says why.
 - **Applying an answer and undoing are best effort.** When the grid refuses an answer partway, `ask` rejects with `cannot_apply` and the helper puts back the state from before the question. If the grid refuses that too, some of the answer's changes can remain, and `undo` tries again to put that state back.
 - **`undo` puts back the sections the last answer changed**, leaving scroll, selection and anything else as they are now. It undoes one answer; it does not stack.

@@ -1,4 +1,4 @@
-import { GridsayError, INVALID_ANSWER } from '@gridsay/core';
+import { type Features, GridsayError, INVALID_ANSWER } from '@gridsay/core';
 import { useCallback, useReducer, useRef, useState } from 'react';
 import {
   type AssistantTable,
@@ -13,10 +13,14 @@ export * from './index';
 
 export type TableAssistantState = {
   /**
-   * Answers the question on the table. Resolves false when it could not; `error` then says why,
-   * unless `reset()` was called before the answer arrived.
+   * Answers the question on the table, with `features` over the page's for this question only.
+   * Resolves false when it could not; `error` then says why, unless `reset()` was called before
+   * the answer arrived.
    */
-  ask: (question: string) => Promise<boolean>;
+  ask: {
+    (question: string): Promise<boolean>;
+    (question: string, options: { features?: Features } | undefined): Promise<boolean>;
+  };
   /**
    * Puts back what the last answer changed. Returns false, doing nothing, when there is nothing to
    * undo or a question is pending.
@@ -62,11 +66,11 @@ export function useTableAssistant(
   const [, refresh] = useReducer((n: number) => n + 1, 0);
 
   const ask = useCallback(
-    async (question: string) => {
+    async (question: string, options?: { features?: Features }) => {
       setError(null);
       setCount((n) => n + 1);
       try {
-        await assistant.ask(question);
+        await assistant.ask(question, options);
         setError(null);
         return true;
       } catch (cause) {

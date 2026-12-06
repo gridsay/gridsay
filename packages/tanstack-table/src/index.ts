@@ -2,6 +2,7 @@ import {
   CANNOT_APPLY_CODE,
   CONNECTION_FAILED,
   CONNECTION_FAILED_CODE,
+  type Features,
   type GridSnapshot,
   GridsayError,
   INVALID_ANSWER,
@@ -10,7 +11,7 @@ import {
   type RequestOptions,
   UNEXPECTED_ERROR_CODE,
 } from '@gridsay/core';
-import { promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
+import { featuresOf, promptOptionsOf, readResponse, requestHeaders } from '@gridsay/core/internal';
 import { type ColumnInfo, readColumns, readContext, readFeatures, readSnapshot } from './describe';
 import {
   type AssistantFilterValue,
@@ -49,20 +50,25 @@ export const CANNOT_APPLY = 'This answer could not be applied to the table.';
 export type TableAssistantOptions = RequestOptions & {
   /** Where the prompt is posted: your own proxy route, or the Gridsay gateway. */
   url: string;
-  /** What questions may change beyond filters, sorting, grouping and selection. Each is off unless `true`. */
-  features?: {
-    /** Hide and show columns, on a table with `columnVisibilityFeature`. */
-    columnVisibility?: boolean;
-  };
+  /**
+   * What questions may change, sent with each one: `false` switches an ability off, `true` asks for
+   * one your key allows only when asked. `columnVisibility: true` also lets questions hide and show
+   * columns, on a table with `columnVisibilityFeature`.
+   */
+  features?: Features;
 };
 
 export type TableAssistant = {
   /**
-   * Answers the question on the table. Rejects with a `GridsayError`; an answer the table cannot
-   * take is not applied, or is taken back. After `reset()`, a part already applied stays, and so
-   * does a part whose setter throws while it is taken back.
+   * Answers the question on the table, with `features` over the page's for this question only.
+   * Rejects with a `GridsayError`; an answer the table cannot take is not applied, or is taken
+   * back. After `reset()`, a part already applied stays, and so does a part whose setter throws
+   * while it is taken back.
    */
-  ask: (question: string) => Promise<void>;
+  ask: {
+    (question: string): Promise<void>;
+    (question: string, options: { features?: Features } | undefined): Promise<void>;
+  };
   /**
    * Puts back what the last answer changed, leaving the rest of the table as it is now.
    * Returns false, doing nothing, when there is nothing to undo or a question is pending. Throws
@@ -469,11 +475,12 @@ export function createTableAssistant(
   // Questions of this generation not yet settled; undo waits until there are none.
   let pending = 0;
 
-  async function send(query: string, live: () => boolean) {
+  async function send(query: string, asked: Features | undefined, live: () => boolean) {
     const stale = () => {
       if (!live()) throw new GridsayError(RESET, { code: RESET_CODE });
     };
     stale();
+    const features = featuresOf(options.features, asked);
     if (!warned && unwired(table)) {
       warned = true;
       console.warn(
@@ -482,12 +489,12 @@ export function createTableAssistant(
       );
     }
     const columns = readColumns(table);
-    const grid = readSnapshot(table, columns, options.features?.columnVisibility === true);
+    const grid = readSnapshot(table, columns, features?.columnVisibility === true);
     const body: PromptRequest = {
       query,
       context: JSON.stringify(readContext(columns)),
       conversationId,
-      options: promptOptionsOf(options),
+      options: promptOptionsOf(options, features),
       grid,
     };
     const init = {
@@ -515,15 +522,20 @@ export function createTableAssistant(
       return last !== undefined && pending === 0;
     },
     // One question at a time, so a follow-up is read from the table after the previous answer is on it.
-    ask(question) {
+    ask(question, asked?: { features?: Features }) {
       const own = generation;
       const live = () => own === generation;
-      const result = queue
-        .then(() => send(question, live))
-        .catch((cause: unknown) => {
-          if (cause instanceof GridsayError) throw cause;
-          throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
-        });
+      let dispatch: () => Promise<void>;
+      try {
+        const features = typeof asked === 'object' ? featuresOf(asked?.features) : undefined;
+        dispatch = () => send(question, features, live);
+      } catch (cause) {
+        dispatch = () => Promise.reject(cause);
+      }
+      const result = queue.then(dispatch).catch((cause: unknown) => {
+        if (cause instanceof GridsayError) throw cause;
+        throw new GridsayError(INVALID_ANSWER, { code: UNEXPECTED_ERROR_CODE, cause });
+      });
       queue = result.catch(() => undefined);
       pending += 1;
       return Promise.race([result, wire.tripped]).finally(() => {

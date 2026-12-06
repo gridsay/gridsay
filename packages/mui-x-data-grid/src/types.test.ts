@@ -174,6 +174,15 @@ const handWrittenWithoutSetter = (
   api: GridApiAt100 & { setColumnVisibilityModel: undefined },
 ): PromptResolverOptions => ({ url: '/r', apiRef: { current: api } });
 
+// `features` as 1.1.0 typed it, an explicit `undefined` included: it still fits, with
+// `exactOptionalPropertyTypes`. A name Gridsay does not know is not admitted.
+const featuresAt110 = (flag: boolean | undefined): PromptResolverOptions[] => [
+  { url: '/r', features: { columnVisibility: flag } },
+  { url: '/r', features: undefined },
+  // @ts-expect-error Not one of the eight names.
+  { url: '/r', features: { chart: false } },
+];
+
 // The sentences may be reworded in a minor: code holding one must accept other words. The codes
 // are the contract and keep their literal types.
 const reworded: [
@@ -200,8 +209,9 @@ test("the package's own types fit the grid's onPrompt and apiRef", () => {
     handWrittenWithColumns,
     handWrittenWithHideable,
     handWrittenWithoutSetter,
+    featuresAt110,
     reworded,
     code,
     otherCode,
-  ]).toHaveLength(13);
+  ]).toHaveLength(14);
 });

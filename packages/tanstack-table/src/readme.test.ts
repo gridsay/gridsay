@@ -286,8 +286,9 @@ const optionChecks: Record<string, () => Promise<void>> = {
     }),
   features: async () => {
     expect(bodyOf(await askWith({})).grid?.accepts).toBeUndefined();
-    const on = await askWith({ features: { columnVisibility: true } });
+    const on = await askWith({ features: { columnVisibility: true, charts: false } });
     expect(bodyOf(on).grid?.accepts).toEqual(['hiddenColumns']);
+    expect(bodyOf(on).options).toEqual({ features: { columnVisibility: true, charts: false } });
   },
 };
 
@@ -302,6 +303,29 @@ describe('what the README says about the helper', () => {
     );
     expect(new Set(documented)).toEqual(new Set(Object.keys(optionChecks)));
     for (const check of Object.values(optionChecks)) await check();
+  });
+
+  test('choosing what questions may change: the eight names, and what the example sends', async () => {
+    const names = [
+      ...section('Choosing what questions may change').matchAll(/^\| `(\w+)` \|/gm),
+    ].map((match) => match[1]);
+    expect(names).toEqual([
+      'filtering',
+      'sorting',
+      'grouping',
+      'aggregation',
+      'pivoting',
+      'selection',
+      'charts',
+      'columnVisibility',
+    ]);
+    const sent = network();
+    const assistant = createTableAssistant(makeTable(DATA, COLUMNS), {
+      url: '/route',
+      features: { selection: false },
+    });
+    await assistant.ask('orders by country', { features: { grouping: true } });
+    expect(bodyOf(sent).options).toEqual({ features: { selection: false, grouping: true } });
   });
 
   test('the hook list names exactly what the hook returns', () => {
@@ -571,7 +595,7 @@ describe('what the README says about the table', () => {
     const text = squash(section('What an answer changes'));
     const on = 'features: { columnVisibility: true }';
     expect(text).toContain(
-      `| Hidden columns | \`${on}\` in the options, \`columnVisibilityFeature\`, and a column that can hide |`,
+      `| Hidden columns | \`${on}\` on the page or question, \`columnVisibilityFeature\`, and a column that can hide |`,
     );
     expect(text).toContain(`- **Hidden columns** are off unless you switch them on: \`${on}\``);
     expect(text).toContain('A column with `enableHiding: false` stays shown or hidden as it is');

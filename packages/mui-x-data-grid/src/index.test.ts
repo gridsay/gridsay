@@ -108,6 +108,46 @@ describe('request', () => {
     fetch.mockRestore();
   });
 
+  test('sends the features set, true and false only, and describes the grid as without them', async () => {
+    const fetch = mockFetch();
+    const { api } = fakeGrid({ disableColumnSorting: true });
+    const set = {
+      filtering: true,
+      sorting: true,
+      grouping: false,
+      aggregation: true,
+      pivoting: false,
+      selection: true,
+      columnVisibility: false,
+    };
+    await resolver({ apiRef: { current: api }, features: { ...set, charts: undefined } })(
+      'q',
+      '[]',
+    );
+    await resolver({ apiRef: { current: api } })('q', '[]');
+    expect(bodyOf(0).options).toEqual({ features: set });
+    expect(bodyOf(1).options).toEqual({});
+    expect(bodyOf(0).grid).toEqual(bodyOf(1).grid);
+    fetch.mockRestore();
+  });
+
+  test.each([
+    ['{"pivot":true}', 'features: unknown name "pivot"'],
+    ['{"charts":"off"}', 'features.charts: not true or false'],
+  ])('features %s fail every question before anything is sent', async (map, detail) => {
+    const fetch = mockFetch();
+    const getToken = vi.fn(() => 'tok');
+    const onPrompt = resolver({ getToken, features: JSON.parse(map) });
+    for (const _ of [1, 2]) {
+      const error = await onPrompt('q', '[]').catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(GridsayError);
+      expect(error).toMatchObject({ message: INVALID_ANSWER, code: 'unexpected_error', detail });
+    }
+    expect(getToken).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(0);
+    fetch.mockRestore();
+  });
+
   test('adds headers, the publishable key and the bearer token', async () => {
     const fetch = mockFetch();
     let calls = 0;
@@ -524,6 +564,11 @@ describe('showing and hiding columns', () => {
   const body = (grid?: string, context = CONTEXT) =>
     `{"context":${JSON.stringify(context)},"query":"q","options":{}${grid ? `,"grid":${grid}` : ''}}`;
 
+  /** `sent` as 1.1.0 sent it, with only `options.features` added. */
+  const withFeatures = (sent: string, features = '{"columnVisibility":true}') =>
+    sent.replace('"options":{}', `"options":{"features":${features}}`);
+
+  // What 1.1.0 sends with the feature on, written out.
   const OFFERED = body(
     '{"accepts":["hiddenColumns"],"columns":{"email":{"sortable":false,"hideable":false}},"state":{"hiddenColumns":["salary"]}}',
   );
@@ -534,20 +579,36 @@ describe('showing and hiding columns', () => {
   test('offered with apiRef and the feature on: accepts, the locked column and the hidden ones', async () => {
     mockFetch();
     await ask(visibilityGrid().api);
-    expect(sent[0]?.init.body).toBe(OFFERED);
+    expect(sent[0]?.init.body).toBe(withFeatures(OFFERED));
   });
 
-  test.each<[string, Partial<PromptResolverOptions>]>([
-    ['left out', {}],
-    ['off', { features: { columnVisibility: false } }],
-    ['given no entry', { features: {} }],
+  test('a visibility getter on the prototype sends the same offer', async () => {
+    class PageFeatures {
+      get columnVisibility() {
+        return true;
+      }
+    }
+    mockFetch();
+    await ask(visibilityGrid().api, undefined, {}, { features: new PageFeatures() });
+    expect(sent[0]?.init.body).toBe(withFeatures(OFFERED));
+  });
+
+  test.each<[string, Partial<PromptResolverOptions>, string]>([
+    ['left out', {}, V1],
+    ['given no entry', { features: {} }, V1],
+    ['given only an undefined entry', { features: { columnVisibility: undefined } }, V1],
+    [
+      'off',
+      { features: { columnVisibility: false } },
+      withFeatures(V1, '{"columnVisibility":false}'),
+    ],
   ])(
-    'with the feature %s: the request is 1.0.0’s, byte for byte, and an answer’s hiddenColumns is dropped',
-    async (_, options) => {
+    'with the feature %s: the request is 1.0.0’s, plus only the entry set, and an answer’s hiddenColumns is dropped',
+    async (_, options, expected) => {
       mockFetch();
       const { api, grid } = visibilityGrid();
       const response = await ask(api, ['name'], {}, options);
-      expect(sent[0]?.init.body).toBe(V1);
+      expect(sent[0]?.init.body).toBe(expected);
       expect('hiddenColumns' in response).toBe(false);
       expect(grid.visibilityChanges).toEqual([]);
     },
@@ -598,7 +659,7 @@ describe('showing and hiding columns', () => {
       });
       add(fixture);
       await ask(fixture.api, undefined, {}, ON, context);
-      expect(sent[0]?.init.body).toBe(body(grid, context));
+      expect(sent[0]?.init.body).toBe(withFeatures(body(grid, context)));
     },
   );
 
@@ -667,21 +728,24 @@ describe('showing and hiding columns', () => {
         };
       },
     ],
-  ])('not offered with %s: the request is 1.0.0’s, description included', async (_, change) => {
-    mockFetch();
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const grid = visibilityGrid();
-    if (typeof change === 'function') change(grid);
-    else Object.assign(grid.api.state, change);
-    await ask(grid.api, ['name']);
-    expect(sent[0]?.init.body).toBe(V1);
-  });
+  ])(
+    'not offered with %s: the request is 1.0.0’s, plus only the entry set, description included',
+    async (_, change) => {
+      mockFetch();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const grid = visibilityGrid();
+      if (typeof change === 'function') change(grid);
+      else Object.assign(grid.api.state, change);
+      await ask(grid.api, ['name']);
+      expect(sent[0]?.init.body).toBe(withFeatures(V1));
+    },
+  );
 
   test('a plain model made in another realm: offered', async () => {
     mockFetch();
     const { api } = visibilityGrid(runInNewContext('({ salary: false })'));
     await ask(api);
-    expect(sent[0]?.init.body).toBe(OFFERED);
+    expect(sent[0]?.init.body).toBe(withFeatures(OFFERED));
   });
 
   test('a features flag that throws when read: the request is 1.0.0’s, description included', async () => {
@@ -693,6 +757,30 @@ describe('showing and hiding columns', () => {
     };
     await ask(visibilityGrid().api, ['name'], {}, { features });
     expect(sent[0]?.init.body).toBe(V1);
+    await ask(
+      visibilityGrid().api,
+      undefined,
+      {},
+      { features: Object.assign(features, { charts: false }) },
+    );
+    expect(sent[1]?.init.body).toBe(withFeatures(V1, '{"charts":false}'));
+  });
+
+  test('an unreadable grouping entry rejects before sending the question', async () => {
+    mockFetch();
+    const cause = new Error('not ready');
+    const onPrompt = resolver({
+      features: {
+        charts: false,
+        get grouping(): boolean {
+          throw cause;
+        },
+      },
+    });
+    const error = await onPrompt('q', CONTEXT).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(GridsayError);
+    expect(error).toMatchObject({ code: 'unexpected_error', cause });
+    expect(sent).toHaveLength(0);
   });
 
   test('a model that cannot be copied whole when the answer comes: cannot_apply before any write', async () => {
@@ -790,14 +878,17 @@ describe('showing and hiding columns', () => {
       V1,
     ],
     ["with the grid's settings unreadable", (grid) => ({ ...grid.api }), V1],
-  ])('not offered %s: the request is 1.0.0’s, byte for byte', async (_, change, expected) => {
-    mockFetch();
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const grid = visibilityGrid();
-    const replaced = change(grid);
-    await ask(replaced === undefined ? grid.api : replaced, ['salary']);
-    expect(sent[0]?.init.body).toBe(expected);
-  });
+  ])(
+    'not offered %s: the request is 1.0.0’s, plus only the entry set',
+    async (_, change, expected) => {
+      mockFetch();
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const grid = visibilityGrid();
+      const replaced = change(grid);
+      await ask(replaced === undefined ? grid.api : replaced, ['salary']);
+      expect(sent[0]?.init.body).toBe(withFeatures(expected));
+    },
+  );
 
   test.each([
     ['hides a column', { salary: false }, ['salary', 'region'], { salary: false, region: false }],

@@ -89,6 +89,49 @@ describe('the usage sample, run against a mocked server', () => {
     expect(result).toMatchObject({ shown: "I can't delete rows." });
   });
 
+  test('choosing what questions may change: the eight names, and what the sample sends', async () => {
+    const section =
+      readme.split('\n## Choosing what questions may change\n')[1]?.split('\n## ')[0] ?? '';
+    expect([...section.matchAll(/^\| `(\w+)` \|/gm)].map((match) => match[1])).toEqual([
+      'filtering',
+      'sorting',
+      'grouping',
+      'aggregation',
+      'pivoting',
+      'selection',
+      'charts',
+      'columnVisibility',
+    ]);
+    const expression =
+      section.match(
+        /\(\) =>\s*(createPromptResolver\(\{[\s\S]*?\}\)),\s*\[apiRef, grouping\]/,
+      )?.[1] ?? '';
+    expect(expression).toContain('features:');
+    for (const [grouping, features] of [
+      [false, { charts: false }],
+      [true, { charts: false, grouping: true }],
+    ] as const) {
+      const upstream = vi.fn(async (..._: [string, RequestInit]) =>
+        Response.json({ ok: true, data: ANSWER }, { status: 201 }),
+      );
+      vi.stubGlobal('fetch', upstream);
+      const build = new Function(
+        'createPromptResolver',
+        'apiRef',
+        'grouping',
+        `return ${expression};`,
+      );
+      const onPrompt = build(
+        createPromptResolver,
+        { current: fakeGrid().api },
+        grouping,
+      ) as ReturnType<typeof createPromptResolver>;
+      await onPrompt('orders by country', '[]');
+      const body = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body)) as PromptRequest;
+      expect(body.options).toEqual({ features });
+    }
+  });
+
   test('the check catches a sample that leaves out apiRef', async () => {
     const mutated = call.replace(/,\s*apiRef\s*\}/, ' }');
     expect(mutated).not.toBe(call);

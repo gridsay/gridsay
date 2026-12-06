@@ -15,7 +15,7 @@ import {
   UNAUTHENTICATED_USER,
   UNAUTHENTICATED_USER_CODE,
 } from './index';
-import { promptOptionsOf, readResponse, requestHeaders } from './internal';
+import { featuresOf, promptOptionsOf, readResponse, requestHeaders } from './internal';
 
 const data: PromptData = {
   conversationId: 'c1',
@@ -91,6 +91,64 @@ test('promptOptionsOf sends only the options that are set', () => {
   expect(promptOptionsOf({ privateMode: false, referenceId: 'u1' })).toEqual({
     privateMode: false,
     metadata: { referenceId: 'u1' },
+  });
+  expect(JSON.stringify(promptOptionsOf({}, undefined))).toBe('{}');
+  expect(JSON.stringify(promptOptionsOf({ privateMode: true }, { charts: false }))).toBe(
+    '{"privateMode":true,"features":{"charts":false}}',
+  );
+});
+
+describe('featuresOf', () => {
+  test('the question’s entries win over the page’s; only true and false are kept', () => {
+    expect(
+      featuresOf(
+        { charts: false, grouping: false, sorting: undefined },
+        { grouping: true, filtering: false, charts: undefined },
+      ),
+    ).toEqual({ charts: false, grouping: true, filtering: false });
+    const all = {
+      filtering: true,
+      sorting: false,
+      grouping: true,
+      aggregation: false,
+      pivoting: true,
+      selection: false,
+      charts: true,
+      columnVisibility: false,
+    };
+    expect(featuresOf(all)).toEqual(all);
+    expect(featuresOf(undefined, all)).toEqual(all);
+  });
+
+  test('no entry left is no map, so the field is not sent', () => {
+    expect(featuresOf()).toBeUndefined();
+    expect(featuresOf({})).toBeUndefined();
+    expect(featuresOf({}, {})).toBeUndefined();
+    expect(featuresOf({ charts: undefined }, { grouping: undefined })).toBeUndefined();
+    // As 0.2.0 read it, from untyped JavaScript.
+    expect(featuresOf(JSON.parse('null'), JSON.parse('null'))).toBeUndefined();
+  });
+
+  test.each([
+    ['{"chart":false}', 'features: unknown name "chart"'],
+    ['{"__proto__":true}', 'features: unknown name "__proto__"'],
+    ['{"charts":"false"}', 'features.charts: not true or false'],
+    ['{"sorting":null}', 'features.sorting: not true or false'],
+    ['["charts"]', 'features: not an object'],
+    ['true', 'features: not an object'],
+  ])('a map Gridsay would refuse, %s, throws on the page or the question', (map, detail) => {
+    const asPage = () => featuresOf(JSON.parse(map), { charts: true });
+    const asQuestion = () => featuresOf({ charts: true }, JSON.parse(map));
+    for (const fold of [asPage, asQuestion]) {
+      let error: unknown;
+      try {
+        fold();
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(GridsayError);
+      expect(error).toMatchObject({ message: INVALID_ANSWER, code: 'unexpected_error', detail });
+    }
   });
 });
 
